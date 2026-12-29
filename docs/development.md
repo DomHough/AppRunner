@@ -72,6 +72,17 @@ The Ports view checks live TCP listeners and compares configured ports. If inven
 it can still detect duplicate declarations. Docker service status comes from Compose. The launcher
 checks the displayed Compose path again before starting or stopping services.
 
+`src/ports.ts` groups conflicts and reads the port from a crash. A port can be moved from the Ports
+view or the crash notice only when the configuration's port field decides it. A custom command, or a
+variable or argument that overrides the field, sends you to **Settings** instead. AppRunner skips
+ports claimed by other configurations and checks the new one again before saving it.
+
+## Interface styles
+
+`src/theme/tokens.css` holds the colours, sizes and type. `components.css` and `icons.css` build the
+shared `ar-` classes from them, and `src/styles.css` contains only this window's layout. The console
+palette in `src/terminals.ts` repeats the `--ansi` tokens because xterm.js needs plain values.
+
 ## Git and settings
 
 Pull uses a fast-forward to the fetched commit. Git checks additions and deletions for local
@@ -80,8 +91,8 @@ it keeps recovery entries in `git stash list` with `AppRunner` in their names. R
 before deleting them. A conflicted restore leaves the recovery stash available. The
 `generatedFilePatterns` setting controls which modified tracked generated files may be replaced.
 
-**Add plain** stores an environment value in `apps.json`. Use **Save secret** for a new credential
-or **Secure** for an existing plain value. These use macOS Keychain or Windows Credential Manager
+Environment variables are stored in `apps.json`. Tick **Secret** for a new credential, or use the
+lock button for an existing plain value. These use macOS Keychain or Windows Credential Manager
 and save a reference in the configuration. Removing a reference leaves the OS credential intact.
 Copies omit custom variables and detected sensitive values until you opt in. Credentials stored by
 the OS are never included in copied scripts. Programs can still print their own secrets to stdout.
