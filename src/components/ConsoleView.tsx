@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { bufferLines, pick, type CopyKind } from "../logFilter";
 import {
   NOWRAP_COLS,
@@ -12,14 +13,24 @@ import {
 
 import { api, isActive, type StateEvent } from "../api";
 import { consoleFeed, scrollbackFor } from "../consoleFeed";
+import { Icon, IconButton, Menu } from "./ui";
+
+const COPY: { kind: CopyKind; name: string; title: string }[] = [
+  { kind: "all", name: "Everything", title: "Copy the whole log" },
+  { kind: "warnings", name: "Warnings", title: "Copy WARN lines" },
+  { kind: "errors", name: "Errors", title: "Copy errors and exceptions with their stack traces" },
+];
 
 export default function ConsoleView({
   appId,
   state,
+  tools,
   onError,
 }: {
   appId: string;
   state?: StateEvent;
+  /** Where this view puts its controls. */
+  tools: HTMLElement | null;
   onError: (e: string) => void;
 }) {
   const current = useRef<Console>();
@@ -89,72 +100,114 @@ export default function ConsoleView({
     feed.current?.refresh(isActive(state?.state));
   }, [appId, state, wrap, onError]);
 
-  const [copied, setCopied] = useState("");
+  const [note, setNote] = useState("");
+  const noteTimer = useRef<number>();
+  const tell = useCallback((text: string) => {
+    window.clearTimeout(noteTimer.current);
+    setNote(text);
+    noteTimer.current = window.setTimeout(() => setNote(""), 2500);
+  }, []);
+  useEffect(() => () => window.clearTimeout(noteTimer.current), []);
+
+  const linesOf = (kind: CopyKind) => pick(bufferLines(current.current!.term), kind);
   const copy = async (kind: CopyKind) => {
-    const lines = pick(bufferLines(current.current!.term), kind);
-    if (!lines.length) return setCopied(`No ${kind} found`);
+    const lines = linesOf(kind);
+    if (!lines.length) return tell("Nothing to copy");
     try {
       await navigator.clipboard.writeText(lines.join("\n"));
-      setCopied(`Copied ${lines.length} line${lines.length === 1 ? "" : "s"}`);
+      tell(`Copied ${lines.length} line${lines.length === 1 ? "" : "s"}`);
     } catch {
-      setCopied("Copy failed");
+      tell("Copy failed");
     }
-    setTimeout(() => setCopied(""), 2500);
   };
 
   const find = (back: boolean) => {
-    const { search } = current.current!;
     if (!query) return;
-    if (back) search.findPrevious(query);
-    else search.findNext(query);
+    const { search } = current.current!;
+    if (!(back ? search.findPrevious(query) : search.findNext(query))) tell("No matches");
   };
+  const wrapped = wrap === "wrap";
 
   return (
     <div className="console">
-      <div className="console-bar">
-        <input
-          placeholder="Search output"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && find(e.shiftKey)}
-        />
-        <button onClick={() => find(true)} title="Previous match">
-          ↑
-        </button>
-        <button onClick={() => find(false)} title="Next match">
-          ↓
-        </button>
-        <span className="grow" />
-        {copied && <small>{copied}</small>}
-        <button onClick={() => void copy("all")} title="Copy the whole log">
-          Copy all
-        </button>
-        <button onClick={() => void copy("warnings")} title="Copy WARN lines">
-          Copy warnings
-        </button>
-        <button onClick={() => void copy("errors")} title="Copy errors and exceptions with their stack traces">
-          Copy errors
-        </button>
-        <select
-          title="Long log lines"
-          value={wrap}
-          onChange={(e) => {
-            const m = e.target.value as LogWrap;
-            setLogWrap(m);
-            setWrap(m);
-          }}
-        >
-          <option value="wrap">Wrap lines</option>
-          <option value="nowrap">One line per entry</option>
-        </select>
-        {!atBottom && (
-          <button className="primary" onClick={() => current.current!.term.scrollToBottom()}>
-            Jump to latest ↓
-          </button>
+      {tools &&
+        createPortal(
+          <>
+            <div className="ar-search">
+              <Icon name="search" />
+              <input
+                aria-label="Search output"
+                placeholder="Search output"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && find(e.shiftKey)}
+              />
+              <IconButton label="Previous match" icon="up" onClick={() => find(true)} />
+              <IconButton label="Next match" icon="down" onClick={() => find(false)} />
+            </div>
+            <span className="ar-sep" />
+            <IconButton
+              label="Wrap long lines"
+              icon="wrap"
+              className="large"
+              aria-pressed={wrapped}
+              onClick={() => {
+                const next: LogWrap = wrapped ? "nowrap" : "wrap";
+                setLogWrap(next);
+                setWrap(next);
+              }}
+            />
+            <Menu
+              label="Copy output"
+              width={200}
+              button={(props) => (
+                <button className="ar-btn quiet" aria-label="Copy output" title="Copy output" {...props}>
+                  <Icon name="copy" />
+                  <span className="ar-wide">Copy</span>
+                  <Icon name="down" />
+                </button>
+              )}
+            >
+              {(close) =>
+                COPY.map(({ kind, name, title }) => {
+                  const count = linesOf(kind).length;
+                  return (
+                    <button
+                      key={kind}
+                      className="ar-menu-item"
+                      title={title}
+                      disabled={!count}
+                      onClick={() => {
+                        close();
+                        void copy(kind);
+                      }}
+                    >
+                      {name}
+                      <span className="ar-row-meta">
+                        {count} {count === 1 ? "line" : "lines"}
+                      </span>
+                    </button>
+                  );
+                })
+              }
+            </Menu>
+            <IconButton
+              label="Clear console"
+              icon="clear"
+              className="large"
+              onClick={() => void feed.current?.clear()}
+            />
+          </>,
+          tools,
         )}
-        <button onClick={() => void feed.current?.clear()}>Clear</button>
-      </div>
       <div className={`console-host ${wrap}`} ref={host} />
+      <span role="status">{note && <span className="console-note">{note}</span>}</span>
+      {!atBottom && (
+        <button className="ar-btn small console-latest" onClick={() => current.current!.term.scrollToBottom()}>
+          <Icon name="down" />
+          Jump to latest
+        </button>
+      )}
     </div>
   );
 }

@@ -111,6 +111,8 @@ export interface HostInfo {
 export interface ComposeInfo {
   status: DockerStatus;
   running: string[];
+  /** Every service of the compose file, running or not. */
+  services: string[];
 }
 
 export type PortConflict =

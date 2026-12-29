@@ -1,111 +1,156 @@
-import { type PortConflict, type PortRow } from "../api";
+import type { PortRow, RunState } from "../api";
+import type { Ports } from "../usePorts";
+import MovePort from "./MovePort";
+import { Icon, Mark, Notice, STATE_LABEL } from "./ui";
 
 interface Props {
-  rows: PortRow[];
-  available: boolean;
-  dockerUnknown: string[];
-  loading: boolean;
-  onRefresh: () => void;
+  ports: Ports;
+  stateOf: (configId: string) => RunState;
+  onMove: (configId: string, port: number) => void;
+  onOpen: (configId: string) => void;
 }
 
-function describe(c: PortConflict): string {
-  switch (c.type) {
-    case "duplicate":
-      return `Same port as ${c.with.join(", ")}`;
-    case "inUse":
-      return `Port is held by ${c.process} (PID ${c.pid})`;
-    case "different":
-      return `Listening on ${c.actual.join(", ")} instead`;
-  }
+/** Where the port is set, in the words of the Settings form. */
+function Source({ row, own }: { row: PortRow; own: boolean }) {
+  const source = row.source;
+  if (!source) return null;
+  if (own && (source === "launch argument" || source.endsWith(" env"))) return <>Port field</>;
+  if (source === "launch argument") return <>Launch argument</>;
+  if (source.endsWith(" env"))
+    return (
+      <>
+        <code>{source.slice(0, -4)}</code> variable
+      </>
+    );
+  return <code>{source}</code>;
 }
 
-export default function PortsView({ rows, loading, onRefresh, available, dockerUnknown }: Props) {
+export default function PortsView({ ports, stateOf, onMove, onOpen }: Props) {
+  const { rows, issues, loading, available, dockerUnknown } = ports;
   const sorted = [...rows].sort(
     (a, b) => (a.port ?? 1e6) - (b.port ?? 1e6) || a.app.localeCompare(b.app) || a.name.localeCompare(b.name),
   );
-  const bad = rows.filter((r) => r.conflicts.length > 0).length;
+  const state = (r: PortRow): RunState =>
+    r.kind === "app" ? stateOf(r.id) : r.running ? "running" : "stopped";
   return (
-    <div className="ports-view">
-      <div className="ports-head">
-        <h2>Ports</h2>
-        {bad > 0 ? (
-          <span className="badge conflict-badge">{bad} with conflicts</span>
-        ) : (
-          !loading && (
-            <span className="badge">{available ? "No detected conflicts" : "Listener data unavailable"}</span>
-          )
+    <>
+      <header className="ar-head keep-meta">
+        <div className="ar-head-id">
+          <h1 className="title">Ports</h1>
+        </div>
+        <div className="ar-head-actions">
+          <button className="ar-btn" onClick={ports.refresh}>
+            <Icon name="refresh" />
+            Refresh
+          </button>
+        </div>
+        <div className="ar-head-meta">
+          <span>What each configuration declares, and what is listening now</span>
+          {!loading && !available && <span className="warn-text">Listener data unavailable</span>}
+          {!loading && available && issues.length === 0 && <span>No detected conflicts</span>}
+        </div>
+      </header>
+      <div className="ar-page">
+        {!available && !loading && (
+          <Notice tone="amber">
+            Only declared ports can be compared. Live listeners could not be verified.
+          </Notice>
         )}
-        <span className="grow" />
-        <button onClick={onRefresh}>Refresh</button>
+        {issues.map((issue) => (
+          <Notice
+            key={issue.key}
+            tone={issue.tone}
+            actions={
+              <>
+                {issue.move && (
+                  <MovePort
+                    from={issue.port}
+                    claimed={ports.claimed()}
+                    label={(port) => `Move ${issue.move!.name} to ${port}`}
+                    onMove={(port) => onMove(issue.move!.id, port)}
+                  />
+                )}
+                {issue.open && (
+                  <button className="ar-btn small quiet" onClick={() => onOpen(issue.open!.id)}>
+                    Open {issue.open.name}
+                  </button>
+                )}
+              </>
+            }
+          >
+            <strong>{issue.title}</strong>
+            <br />
+            {issue.detail}
+          </Notice>
+        ))}
+        {rows.length === 0 ? (
+          <p className="ar-muted">{loading ? "Reading ports…" : "No apps yet."}</p>
+        ) : (
+          <div className="ports-scroll">
+            <table className="ar-table ports-table">
+              <thead>
+                <tr>
+                  <th scope="col" style={{ width: "12%" }}>
+                    Port
+                  </th>
+                  <th scope="col" style={{ width: "33%" }}>
+                    Used by
+                  </th>
+                  <th scope="col" style={{ width: "15%" }}>
+                    Status
+                  </th>
+                  <th scope="col" style={{ width: "14%" }}>
+                    Listening on
+                  </th>
+                  <th scope="col" style={{ width: "26%" }}>
+                    Declared in
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {sorted.map((r) => {
+                  const tone = r.conflicts.some((c) => c.type !== "different")
+                    ? "conflict"
+                    : r.conflicts.length
+                      ? "mismatch"
+                      : "";
+                  const s = state(r);
+                  return (
+                    <tr key={r.id}>
+                      <td className={`${r.port === null ? "" : "port"} ${tone}`.trim()}>
+                        {r.port ?? <span className="ar-muted">Not set</span>}
+                      </td>
+                      <td className={tone}>
+                        {r.name}{" "}
+                        <span className="ar-muted">
+                          {r.app}
+                          {r.kind === "docker" ? ", Docker" : ""}
+                        </span>
+                      </td>
+                      <td className={tone}>
+                        {dockerUnknown.includes(r.id) ? (
+                          <span className="ar-muted">Unknown</span>
+                        ) : (
+                          <span className="ar-status">
+                            <Mark state={s} />
+                            {STATE_LABEL[s]}
+                          </span>
+                        )}
+                      </td>
+                      <td className={`port ${tone}`.trim()}>
+                        {available ? r.actual.join(", ") : <span className="ar-muted">Unknown</span>}
+                      </td>
+                      <td className={tone}>
+                        <Source row={r} own={!!ports.fieldOf(r.id)} />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
-      {!available && !loading && (
-        <p className="warn">Only declared ports can be compared. Live listeners could not be verified.</p>
-      )}
-      <p className="muted">
-        Declared ports come from each launch configuration (port field, <code>--port</code>,{" "}
-        <code>SERVER_PORT</code>/<code>PORT</code>, Spring
-        <code> application*.yml</code>, Vite config) and Docker compose files. Actual ports are the sockets the
-        running process tree listens on.
-      </p>
-      {rows.length === 0 ? (
-        <p className="muted">{loading ? "Reading ports…" : "No apps yet."}</p>
-      ) : (
-        <table className="ports-table">
-          <thead>
-            <tr>
-              <th>Port</th>
-              <th>App</th>
-              <th>Config</th>
-              <th>Source</th>
-              <th>Status</th>
-              <th>Listening</th>
-              <th>Conflicts</th>
-            </tr>
-          </thead>
-          <tbody>
-            {sorted.map((r) => (
-              <tr key={r.id} className={r.conflicts.length ? "has-conflict" : ""}>
-                <td className="port">{r.port ?? <span className="muted">unknown</span>}</td>
-                <td>{r.app}</td>
-                <td>
-                  {r.name} {r.kind === "docker" && <span className="badge">docker</span>}
-                </td>
-                <td className="muted">{r.source ?? ""}</td>
-                <td>
-                  <span className={`dot ${r.running ? "running" : "stopped"}`} />{" "}
-                  {dockerUnknown.includes(r.id)
-                    ? "unknown"
-                    : r.running
-                      ? r.kind === "docker"
-                        ? "up"
-                        : "running"
-                      : "stopped"}
-                </td>
-                <td>
-                  {!available ? (
-                    "unknown"
-                  ) : r.actual.length ? (
-                    r.actual.join(", ")
-                  ) : (
-                    <span className="muted">-</span>
-                  )}
-                </td>
-                <td>
-                  {r.conflicts.length === 0 ? (
-                    <span className="muted">-</span>
-                  ) : (
-                    r.conflicts.map((c, i) => (
-                      <div key={i} className="conflict-text">
-                        ⚠ {describe(c)}
-                      </div>
-                    ))
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-    </div>
+    </>
   );
 }

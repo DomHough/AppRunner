@@ -2,6 +2,23 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type GitInfo } from "./api";
 
 const POLL_MS = 5 * 60 * 1000;
+const MAX_FETCHES = 2;
+
+/** The sidebar shows every app's branch, so limit how many remotes are contacted at once. */
+const waiting: Array<() => void> = [];
+let fetching = 0;
+async function limited<T>(task: () => Promise<T>): Promise<T> {
+  if (fetching >= MAX_FETCHES) await new Promise<void>((resolve) => waiting.push(resolve));
+  else fetching++;
+  try {
+    return await task();
+  } finally {
+    // hand the slot to the next fetch, or give it back
+    const next = waiting.shift();
+    if (next) next();
+    else fetching--;
+  }
+}
 
 /**
  * Git branch/upstream status for an app. Shows the local state immediately,
@@ -28,8 +45,10 @@ export function useGit(appId: string) {
           setInfo(local);
           if (local.state !== "ok") return;
         }
-        const full = await api.gitStatus(appId, fetch);
-        if (mine === seq.current) setInfo(full);
+        const full = fetch
+          ? await limited(async () => (mine === seq.current ? api.gitStatus(appId, true) : null))
+          : await api.gitStatus(appId, false);
+        if (full && mine === seq.current) setInfo(full);
       } catch {
         /* leave the previous info; the next refresh retries */
       } finally {

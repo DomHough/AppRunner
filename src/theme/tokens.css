@@ -1,0 +1,65 @@
+/* Design tokens. Mirrors tokens.json in the AppRunner design system: change both together. */
+:root {
+  --bg: #1e1f22;
+  --panel: #2b2d30;
+  --hover: #35373b;
+  --control: #393b40;
+  --control-hover: #43454a;
+  --selected: #2e436e;
+  --border: #3c3f43;
+  --field-border: #7d8189;
+  --text: #dfe1e5;
+  --muted: #b0b3b9;
+  --on-accent: #ffffff;
+  --accent: #3574f0;
+  --accent-fill: #2c66dc;
+  --accent-fill-hover: #2f6ae0;
+  --accent-tint: #26365a;
+  --link: #6ea0ff;
+  --focus: #79a6ff;
+  --green: #5fad65;
+  --green-tint: #263a2b;
+  --amber: #d9a343;
+  --amber-tint: #3d3322;
+  --red: #ff7f76;
+  --red-tint: #43282a;
+  --ansi-fg: #bcbec4;
+  --ansi-dim: #8c8f94;
+  --ansi-red: #f0524f;
+  --ansi-green: #5fad65;
+  --ansi-yellow: #d9a343;
+  --ansi-blue: #548af7;
+  --ansi-magenta: #b083ea;
+  --ansi-cyan: #2aacb8;
+  --space-2: 2px;
+  --space-4: 4px;
+  --space-6: 6px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-20: 20px;
+  --space-24: 24px;
+  --radius-4: 4px;
+  --radius-6: 6px;
+  --radius-8: 8px;
+  --radius-pill: 999px;
+  --size-control: 28px;
+  --size-control-sm: 24px;
+  --size-row: 30px;
+  --size-toolbar: 40px;
+  --size-statusbar: 28px;
+  --size-sidebar: 264px;
+  --shadow-menu: 0 6px 18px rgba(0,0,0,0.4);
+  --shadow-dialog: 0 16px 48px rgba(0,0,0,0.5);
+  --font-ui: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, monospace;
+  color-scheme: dark;
+}
+.title{font-family:var(--font-ui);font-size:17px;line-height:22px;font-weight:600}
+.heading{font-family:var(--font-ui);font-size:14px;line-height:20px;font-weight:600}
+.body{font-family:var(--font-ui);font-size:13px;line-height:18px;font-weight:400}
+.body-strong{font-family:var(--font-ui);font-size:13px;line-height:18px;font-weight:600}
+.label{font-family:var(--font-ui);font-size:12px;line-height:16px;font-weight:500}
+.caption{font-family:var(--font-ui);font-size:12px;line-height:16px;font-weight:400}
+.code{font-family:var(--font-mono);font-size:12px;line-height:18px;font-weight:400}
+.port{font-family:var(--font-mono);font-size:12px;line-height:16px;font-weight:500}

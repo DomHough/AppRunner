@@ -2,6 +2,7 @@ import Modal from "./Modal";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, type HostInfo, type UpdateProgress } from "../api";
+import { Notice } from "./ui";
 
 export default function UpdateDialog({
   version,
@@ -68,56 +69,63 @@ export default function UpdateDialog({
   const busy = phase === "downloading" || phase === "installing";
 
   return createPortal(
-    <Modal label="Update AppRunner" onClose={busy ? undefined : onClose}>
-      <div className="modal" style={{ width: 620 }} onClick={(e) => e.stopPropagation()}>
-        <h2>Update AppRunner to {p.version ?? version}</h2>
-        <p>
-          Installed version {current}. Download the published release, verify its signature and restart when ready.
-        </p>
-        {phase === "idle" &&
-          (canKeep ? (
-            <p>You can keep apps running in the background host while AppRunner restarts.</p>
-          ) : (
-            <p>
-              <strong>Restarting stops all running apps.</strong> Enable “Keep apps running” before your next
-              launch to leave them running across updates.
-            </p>
-          ))}
-        {phase === "downloading" && <p>Downloading the release…</p>}
-        {phase === "ready" && (
-          <p>
-            Download verified. Restart to install the release.
-            {canKeep ? " Open terminals will close." : " Running apps will stop."}
-          </p>
-        )}
-        {phase === "installing" && <p>Installing and restarting…</p>}
-        {phase === "failed" && <p className="error">The update failed.</p>}
-        {error && <p className="error">{error}</p>}
-        {p.log && <pre className="update-log">{p.log}</pre>}
-        <div className="modal-actions">
+    <Modal
+      label={`Update AppRunner to ${p.version ?? version}`}
+      onClose={busy ? undefined : onClose}
+      large
+      footer={
+        <>
+          {phase === "ready" && canKeep && (
+            <button className="ar-btn danger" onClick={() => restart(false)}>
+              Terminate apps and restart
+            </button>
+          )}
+          <span className="ar-grow" />
+          {!busy && (
+            <button className="ar-btn quiet" onClick={onClose}>
+              {phase === "ready" ? "Later" : "Close"}
+            </button>
+          )}
           {phase === "idle" && (
-            <button className="primary" onClick={start}>
+            <button className="ar-btn primary" onClick={start}>
               Download update
             </button>
           )}
-          {phase === "ready" && canKeep && (
-            <>
-              <button className="primary" onClick={() => restart(true)}>
-                Continue: keep apps running
-              </button>
-              <button onClick={() => restart(false)}>Terminate apps and restart</button>
-            </>
-          )}
-          {phase === "ready" && !canKeep && (
-            <button className="primary" onClick={() => restart(false)}>
-              Stop apps and restart
+          {phase === "ready" && (
+            <button className="ar-btn primary" onClick={() => restart(!!canKeep)}>
+              {canKeep ? "Continue: keep apps running" : "Stop apps and restart"}
             </button>
           )}
-          {phase === "failed" && <button onClick={start}>Retry</button>}
-          <span className="grow" />
-          {!busy && <button onClick={onClose}>{phase === "ready" ? "Later" : "Close"}</button>}
-        </div>
-      </div>
+          {phase === "failed" && (
+            <button className="ar-btn primary" onClick={start}>
+              Retry
+            </button>
+          )}
+        </>
+      }
+    >
+      <p>
+        Installed version {current}. Download the published release, verify its signature and restart when ready.
+      </p>
+      {phase === "idle" &&
+        (canKeep ? (
+          <p>You can keep apps running in the background host while AppRunner restarts.</p>
+        ) : (
+          <Notice tone="amber">
+            <strong>Restarting stops all running apps.</strong> Turn on “Keep apps running when closed” before your
+            next launch to leave them running across updates.
+          </Notice>
+        ))}
+      {phase === "downloading" && <p role="status">Downloading the release…</p>}
+      {phase === "ready" && (
+        <p role="status">
+          Download verified. Restart to install the release.
+          {canKeep ? " Open terminals will close." : " Running apps will stop."}
+        </p>
+      )}
+      {phase === "installing" && <p role="status">Installing and restarting…</p>}
+      {(error || phase === "failed") && <Notice tone="red">{error ?? "The update failed."}</Notice>}
+      {p.log && <pre className="ar-code update-log">{p.log}</pre>}
     </Modal>,
     document.body,
   );

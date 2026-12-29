@@ -1,243 +1,248 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { combinedState, isActive, type App, type LaunchConfig, type Profile, type StateEvent } from "../api";
-import Settings from "./Settings";
-import ComposePanel from "./ComposePanel";
-import type { useDocker } from "../useDocker";
-import GitStatus from "./GitStatus";
-import { useGit } from "../useGit";
+import { isActive, type App, type LaunchConfig, type Profile, type StateEvent } from "../api";
+import type { Ports } from "../usePorts";
+import CrashNotice, { useCrashCause } from "./CrashNotice";
 import ProfilePicker from "./ProfilePicker";
-import AddConfigDialog from "./AddConfigDialog";
+import { ServicesLine, ServicesMenu, useServices, type Docker } from "./Services";
+import Settings from "./Settings";
+import { Icon, Mark, STATE_LABEL } from "./ui";
 
 const ConsoleView = lazy(() => import("./ConsoleView"));
 const ShellView = lazy(() => import("./ShellView"));
 
 interface Props {
   app: App;
-  apps: App[];
   profiles: Profile[];
   configId: string | null;
   states: Record<string, StateEvent>;
   compose: Record<string, string>;
-  docker: ReturnType<typeof useDocker>;
+  docker: Docker;
+  ports: Ports;
   onError: (msg: string) => void;
-  onSelectConfig: (id: string) => void;
   flush: () => Promise<void>;
   onSave: (a: App) => void;
   onStart: (configId: string) => void;
   onStop: (configId: string) => void;
   onRestart: (configId: string) => void;
-  onStartAll: () => void;
-  onStopAll: () => void;
-  onAddConfig: (folder: string, profileId?: string) => void;
+  /** Change the port of a configuration and run it. */
+  onRunOnPort: (configId: string, port: number) => void;
+  onPorts: () => void;
+  onAddConfig: () => void;
   onRemoveConfig: (configId: string) => void;
-  onRemoveApp: () => void;
+}
+
+type Tab = "console" | "terminal" | "settings";
+const TABS: { id: Tab; name: string; title?: string }[] = [
+  { id: "console", name: "Console" },
+  { id: "terminal", name: "Terminal", title: "Open a one-off terminal in this configuration's folder" },
+  { id: "settings", name: "Settings" },
+];
+
+/** `localhost:8080/path`, with the host dropped in narrow windows. */
+function Address({ url }: { url: string }) {
+  let host = "";
+  let rest = url;
+  try {
+    const u = new URL(url);
+    const path = u.pathname === "/" ? "" : u.pathname;
+    [host, rest] = u.port ? [u.hostname, `:${u.port}${path}`] : ["", u.hostname + path];
+  } catch {
+    /* show it as printed */
+  }
+  return (
+    <button className="ar-link" title={`Open ${url} in the browser`} onClick={() => void openUrl(url)}>
+      <span>
+        <span className="ar-wide">{host}</span>
+        {rest}
+      </span>
+      <Icon name="external" />
+    </button>
+  );
 }
 
 export default function AppView(p: Props) {
-  const [tab, setTab] = useState<"console" | "terminal" | "settings">("console");
-  const [adding, setAdding] = useState(false);
+  const config = p.app.configs.find((c) => c.id === p.configId) ?? p.app.configs[0];
+  if (!config)
+    return (
+      <div className="ar-message-page">
+        <div className="ar-lead">
+          <h1 className="title">{p.app.name} has nothing to run yet</h1>
+          <p className="ar-muted">Add a configuration for each part you want to start from here.</p>
+        </div>
+        <button className="ar-btn primary" onClick={p.onAddConfig}>
+          <Icon name="plus" />
+          Add configuration
+        </button>
+      </div>
+    );
+  return <ConfigView {...p} config={config} />;
+}
+
+function ConfigView(p: Props & { config: LaunchConfig }) {
+  const { app, config } = p;
+  const [tab, setTab] = useState<Tab>("console");
   // Config whose folder the one-off terminal is open in; the shell stays alive while other tabs are shown.
   const [shellFor, setShellFor] = useState<string | null>(null);
-  const draft = p.app;
-  const setDraft = p.onSave;
-  const git = useGit(p.app.id);
+  const [tools, setTools] = useState<HTMLElement | null>(null);
 
-  const config: LaunchConfig | undefined = draft.configs.find((c) => c.id === p.configId) ?? draft.configs[0];
-  const stateOf = (id: string) => p.states[id]?.state ?? "stopped";
-  const appState = combinedState(draft.configs.map((c) => p.states[c.id]?.state));
-  const setConfig = (c: LaunchConfig) =>
-    setDraft({ ...draft, configs: draft.configs.map((x) => (x.id === c.id ? c : x)) });
-
-  const cs = config ? p.states[config.id] : undefined;
+  const cs = p.states[config.id];
   const st = cs?.state ?? "stopped";
   const active = isActive(st);
-  const label = st === "crashed" ? `crashed (exit ${cs?.exitCode})` : st;
-  const profile = config && p.profiles.find((x) => x.id === config.profileId);
+  const profile = p.profiles.find((x) => x.id === config.profileId);
+  const file = p.compose[config.id];
+  const services = useServices({
+    flush: p.flush,
+    configId: config.id,
+    file,
+    docker: p.docker,
+    onError: p.onError,
+  });
+  const cause = useCrashCause(config, cs, p.ports);
+  const setConfig = (c: LaunchConfig) =>
+    p.onSave({ ...app, configs: app.configs.map((x) => (x.id === c.id ? c : x)) });
+
+  // The terminal belongs to one configuration: leave it when another one is opened.
+  const shown: Tab = tab === "terminal" && shellFor !== config.id ? "console" : tab;
+  useEffect(() => {
+    if (shown !== tab) setTab(shown);
+  }, [shown, tab]);
+
+  const open = (next: Tab) => {
+    if (next !== "terminal") return setTab(next);
+    void p
+      .flush()
+      .then(() => {
+        setShellFor(config.id);
+        setTab("terminal");
+      })
+      .catch((e) => p.onError(String(e)));
+  };
 
   return (
-    <div className="appview">
-      <header className="app-header">
-        <div>
-          <h1>{draft.name}</h1>
-          <div className="sub">
-            <GitStatus
-              info={git.info}
-              busy={git.busy}
-              appId={draft.id}
-              running={isActive(appState)}
-              onRefresh={git.refresh}
-              onError={p.onError}
-            />
-          </div>
-          {config && (
-            <div className="sub">
-              <span className={`dot ${st}`} /> {config.name}: {label}
-              {cs?.url && st !== "stopped" && (
-                <a
-                  href="#"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    void openUrl(cs.url!);
-                  }}
-                >
-                  {cs.url}
-                </a>
-              )}
-            </div>
+    <>
+      <header className="ar-head">
+        <div className="ar-head-id">
+          <Mark state={st} />
+          <h1 className="title" title={`${app.name} / ${config.name}`}>
+            {config.name}
+          </h1>
+          <span className="ar-state" data-state={st}>
+            {st === "crashed" && cs?.exitCode != null ? (
+              <>
+                Crashed<span className="ar-wide">, exit code {cs.exitCode}</span>
+              </>
+            ) : (
+              STATE_LABEL[st]
+            )}
+          </span>
+          {cs?.url && active && <Address url={cs.url} />}
+        </div>
+        <div className="ar-head-actions">
+          {file && <ServicesMenu services={services} />}
+          {profile?.fields.some((f) => f.key === "profiles" && f.kind === "multiselect") && (
+            <ProfilePicker config={config} onChange={setConfig} />
+          )}
+          {active && (
+            <button
+              className="ar-btn"
+              aria-label={`Restart ${config.name}`}
+              title="Restart"
+              onClick={() => p.onRestart(config.id)}
+            >
+              <Icon name="restart" />
+              <span className="ar-wide">Restart</span>
+            </button>
+          )}
+          {active ? (
+            <button className="ar-btn" disabled={st === "stopping"} onClick={() => p.onStop(config.id)}>
+              <Icon name="stop" />
+              Stop
+            </button>
+          ) : (
+            <button className={`ar-btn ${cause ? "" : "primary"}`.trim()} onClick={() => p.onStart(config.id)}>
+              <Icon name="play" />
+              Run
+            </button>
           )}
         </div>
-        {config && (
-          <div className="actions">
-            {cs?.url && st === "running" && <button onClick={() => void openUrl(cs.url!)}>Open in browser</button>}
-            {profile?.fields.some((f) => f.key === "profiles" && f.kind === "multiselect") && (
-              <ProfilePicker compact config={config} onChange={setConfig} />
-            )}
-            <button
-              disabled={!active}
-              onClick={() => {
-                p.onRestart(config.id);
-              }}
-            >
-              Restart
-            </button>
-            {active ? (
-              <button className="danger" disabled={st === "stopping"} onClick={() => p.onStop(config.id)}>
-                Stop
-              </button>
-            ) : (
-              <button
-                className="primary"
-                onClick={() => {
-                  p.onStart(config.id);
-                }}
-              >
-                Run
-              </button>
-            )}
-          </div>
-        )}
+        <div className="ar-head-meta">
+          <span>{profile?.name ?? config.profileId}</span>
+          <span title={app.path}>
+            <Icon name="folder" />
+            {config.folder || "App folder"}
+          </span>
+          {file && <ServicesLine services={services} />}
+        </div>
       </header>
-      <nav className="tabs config-tabs">
-        {draft.configs.map((c) => (
-          <button
-            key={c.id}
-            className={c.id === config?.id ? "active" : ""}
-            onClick={() => {
-              if (tab === "terminal" && c.id !== shellFor) setTab("console");
-              p.onSelectConfig(c.id);
-            }}
-          >
-            <span className={`dot ${stateOf(c.id)}`} /> {c.name}
-            {p.compose[c.id] && (
-              <span className="badge" title={`Uses ${p.compose[c.id]}`}>
-                docker
-              </span>
-            )}
-          </button>
-        ))}
-        <button title="Add launch configuration" onClick={() => setAdding(true)}>
-          +
-        </button>
-        <span className="grow" />
-        {draft.configs.length > 1 && (
-          <>
-            {isActive(appState) && <button onClick={p.onStopAll}>Stop all</button>}
+
+      <div className="ar-toolbar">
+        <nav className="ar-tabs" aria-label="View">
+          {TABS.map((t) => (
             <button
-              className="go"
-              onClick={() => {
-                p.onStartAll();
-              }}
+              key={t.id}
+              className="ar-tab"
+              title={t.title}
+              aria-current={shown === t.id ? "page" : undefined}
+              onClick={() => open(t.id)}
             >
-              Run all
+              {t.name}
             </button>
-          </>
-        )}
-      </nav>
-      {config && p.compose[config.id] && (
-        <ComposePanel
-          key={config.id + config.folder}
-          flush={p.flush}
-          configId={config.id}
-          file={p.compose[config.id]}
-          dockerStatus={p.docker.status}
-          dockerStarting={p.docker.starting}
-          onStartDocker={p.docker.start}
-          onError={p.onError}
-        />
-      )}
-      <nav className="tabs">
-        <button className={tab === "console" ? "active" : ""} onClick={() => setTab("console")}>
-          Console
-        </button>
-        <button
-          className={tab === "terminal" ? "active" : ""}
-          onClick={() =>
-            void p
-              .flush()
-              .then(() => {
-                setTab("terminal");
-                if (config) setShellFor(config.id);
-              })
-              .catch((e) => p.onError(String(e)))
-          }
-          title="Open a one-off terminal in this app's folder"
-        >
-          Terminal
-        </button>
-        <button className={tab === "settings" ? "active" : ""} onClick={() => setTab("settings")}>
-          Settings
-        </button>
-      </nav>
-      <div className="tab-body">
-        <Suspense fallback={<p className="note">Loading console…</p>}>
-          {shellFor && (
-            <div className="shell-pane" style={{ display: tab === "terminal" ? "flex" : "none" }}>
-              <ShellView
-                key={shellFor}
-                appId={draft.id}
-                configId={shellFor}
-                onClose={() => {
-                  setShellFor(null);
-                  setTab("console");
-                }}
-              />
-            </div>
-          )}
-          {!config ? (
-            <p className="note">This app has no launch configurations. Use + to add one.</p>
-          ) : tab === "terminal" ? null : tab === "console" ? (
-            <ConsoleView key={config.id} appId={config.id} state={cs} onError={p.onError} />
-          ) : profile ? (
-            <Settings
-              key={config.id}
-              app={draft}
-              config={config}
-              apps={p.apps}
-              profile={profile}
-              running={active}
-              states={p.states}
-              onApp={(patch) => setDraft({ ...draft, ...patch })}
-              onChange={setConfig}
-              onRemoveConfig={() => p.onRemoveConfig(config.id)}
-              onRemoveApp={p.onRemoveApp}
-            />
-          ) : (
-            <p className="note">Unknown profile “{config.profileId}”.</p>
-          )}
-        </Suspense>
+          ))}
+        </nav>
+        <div className="ar-tools" ref={setTools} />
       </div>
-      {adding && (
-        <AddConfigDialog
-          app={draft}
-          profiles={p.profiles}
-          onCancel={() => setAdding(false)}
-          onAdd={(folder, profileId) => {
-            setAdding(false);
-            p.onAddConfig(folder, profileId);
-          }}
-        />
+
+      {cause && shown === "console" && (
+        <div className="ar-messages inset">
+          <CrashNotice
+            config={config}
+            cause={cause}
+            ports={p.ports}
+            onRun={() => p.onStart(config.id)}
+            onRunOn={(port) => p.onRunOnPort(config.id, port)}
+            onSettings={() => setTab("settings")}
+            onPorts={p.onPorts}
+          />
+        </div>
       )}
-    </div>
+
+      <Suspense fallback={null}>
+        {shellFor && (
+          <ShellView
+            key={shellFor}
+            appId={app.id}
+            configId={shellFor}
+            tools={tools}
+            hidden={shown !== "terminal"}
+            onClose={() => {
+              setShellFor(null);
+              setTab("console");
+            }}
+          />
+        )}
+        {shown === "console" && (
+          <ConsoleView key={config.id} appId={config.id} state={cs} tools={tools} onError={p.onError} />
+        )}
+      </Suspense>
+      {shown === "settings" &&
+        (profile ? (
+          <Settings
+            key={config.id}
+            app={app}
+            config={config}
+            profile={profile}
+            running={active}
+            ports={p.ports}
+            onChange={setConfig}
+            onRestart={() => p.onRestart(config.id)}
+            onRemove={app.configs.length > 1 ? () => p.onRemoveConfig(config.id) : undefined}
+          />
+        ) : (
+          <div className="ar-page">
+            <p>This version of AppRunner does not know the type “{config.profileId}”.</p>
+          </div>
+        ))}
+    </>
   );
 }

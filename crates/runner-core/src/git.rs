@@ -3,8 +3,10 @@
 //! never prompts, so a slow remote or a credential prompt cannot hang anything.
 
 use serde::Serialize;
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -152,9 +154,27 @@ fn parse_counts(s: &str) -> (u32, u32) {
     (it.next().unwrap_or(0), it.next().unwrap_or(0))
 }
 
-/// Status of the repository containing `dir`. With `fetch`, contacts the
+/// Runs `git fetch`, one at a time per repository. Several apps can share a repository, and two
+/// fetches at once compete for its refs so that one of them fails.
+fn fetch(dir: &Path, limit: Duration) -> Out {
+    static LOCKS: Mutex<Option<HashMap<PathBuf, Arc<Mutex<()>>>>> = Mutex::new(None);
+    let repo = ok_text(dir, &["rev-parse", "--git-common-dir"])
+        .and_then(|common| dir.join(common).canonicalize().ok())
+        .unwrap_or_else(|| dir.to_path_buf());
+    let lock = LOCKS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_default()
+        .entry(repo)
+        .or_default()
+        .clone();
+    let _turn = lock.lock().unwrap_or_else(|e| e.into_inner());
+    git(dir, &["fetch", "--quiet"], limit)
+}
+
+/// Status of the repository containing `dir`. With `contact`, asks the
 /// remote first (at most `fetch_limit`) so the counts are current.
-pub fn status(dir: &Path, fetch: bool, fetch_limit: Duration) -> GitInfo {
+pub fn status(dir: &Path, contact: bool, fetch_limit: Duration) -> GitInfo {
     match git(
         dir,
         &["rev-parse", "--is-inside-work-tree"],
@@ -179,11 +199,8 @@ pub fn status(dir: &Path, fetch: bool, fetch_limit: Duration) -> GitInfo {
     }
     info.dirty = !matches!(changed_files(dir), Ok(files) if files.is_empty());
 
-    if fetch {
-        info.fetch_failed = !matches!(
-            git(dir, &["fetch", "--quiet"], fetch_limit),
-            Out::Done { ok: true, .. }
-        );
+    if contact {
+        info.fetch_failed = !matches!(fetch(dir, fetch_limit), Out::Done { ok: true, .. });
     }
     if !info.detached {
         info.upstream = ok_text(
@@ -491,7 +508,10 @@ fn merge(dir: &Path, tip: &str) -> Result<String, String> {
 /// addition and deletion, including collisions with untracked or ignored paths.
 pub fn pull_ff(dir: &Path, generated: &[String]) -> Result<String, String> {
     let _guard = MUTATIONS.lock().map_err(|e| e.to_string())?;
-    checked(dir, &["fetch", "--quiet"])?;
+    match fetch(dir, Duration::from_secs(60)) {
+        Out::Done { ok: true, .. } => {}
+        o => return Err(failure(o, "fetch")),
+    }
     let tip = checked(dir, &["rev-parse", "--verify", "@{u}^{commit}"])?;
     let head = checked(dir, &["rev-parse", "--verify", "HEAD"])?;
     if head == tip {
@@ -798,6 +818,42 @@ mod tests {
         );
         std::fs::write(d.join("lines"), "a\r\nc\r\n").unwrap();
         assert_eq!(changed_files(d).unwrap(), vec!["lines"]);
+    }
+
+    #[test]
+    fn apps_in_one_repository_can_check_for_updates_at_the_same_time() {
+        let t = tempfile::tempdir().unwrap();
+        let (origin, seed, clone) = (
+            t.path().join("origin.git"),
+            t.path().join("seed"),
+            t.path().join("clone"),
+        );
+        let (o, s) = (origin.to_str().unwrap(), seed.to_str().unwrap());
+        run(t.path(), &["init", "-q", "--bare", "-b", "main", o]);
+        run(t.path(), &["init", "-q", "-b", "main", s]);
+        std::fs::create_dir(seed.join("web")).unwrap();
+        commit(&seed, "web/one");
+        run(&seed, &["remote", "add", "origin", o]);
+        run(&seed, &["push", "-q", "-u", "origin", "main"]);
+        run(t.path(), &["clone", "-q", o, clone.to_str().unwrap()]);
+        for round in 1..=4 {
+            commit(&seed, &format!("round-{round}"));
+            run(&seed, &["push", "-q"]);
+            std::thread::scope(|scope| {
+                let checks: Vec<_> = ["", "web", "", "web"]
+                    .iter()
+                    .map(|folder| {
+                        let dir = clone.join(folder);
+                        scope.spawn(move || status(&dir, true, Duration::from_secs(20)))
+                    })
+                    .collect();
+                for check in checks {
+                    let info = check.join().unwrap();
+                    assert!(!info.fetch_failed, "round {round}");
+                    assert_eq!(info.behind, round);
+                }
+            });
+        }
     }
 
     #[test]

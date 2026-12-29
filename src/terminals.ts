@@ -13,7 +13,10 @@ export interface Console {
   dragging: boolean;
 }
 
-// IntelliJ-like dark console palette.
+/** Each system's own code face first; keep in step with --font-mono. */
+export const MONO = "ui-monospace, 'SF Mono', Menlo, 'Cascadia Mono', Consolas, monospace";
+
+// IntelliJ-like dark console palette. Keep in step with the --ansi tokens in theme/tokens.css.
 export const termTheme = {
   background: "#1e1f22",
   foreground: "#bcbec4",
@@ -25,10 +28,10 @@ export const termTheme = {
   green: "#5fad65",
   yellow: "#d9a343",
   blue: "#548af7",
-  magenta: "#a571e6",
+  magenta: "#b083ea",
   cyan: "#2aacb8",
   white: "#bcbec4",
-  brightBlack: "#6f737a",
+  brightBlack: "#8c8f94",
   brightRed: "#ff7b72",
   brightGreen: "#7ec482",
   brightYellow: "#f2c55c",
@@ -68,8 +71,9 @@ export function createConsole(): Console {
     cursorStyle: "bar",
     cursorInactiveStyle: "none",
     scrollback: 4000,
-    fontFamily: "'Cascadia Mono', Consolas, 'Courier New', monospace",
-    fontSize: 13,
+    fontFamily: MONO,
+    fontSize: 12,
+    lineHeight: 1.25,
     allowProposedApi: true,
   });
   const fit = new FitAddon();
