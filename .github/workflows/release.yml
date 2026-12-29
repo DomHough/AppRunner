@@ -22,7 +22,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || !github.event.deleted
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write # Reserve this run's tag before the build matrix starts.
       pull-requests: read
     outputs:
       sha: ${{ steps.release.outputs.sha }}
@@ -61,6 +61,24 @@ jobs:
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Pin release tag to the triggering commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          # A rerun keeps the version. Never move a tag or accept a prefix match.
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" |
+            jq -r --arg ref "refs/tags/$tag" '.[] | select(.ref == $ref) | .object.sha')
+          if [[ -z "$existing" ]]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" --silent \
+              -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA"
+          elif [[ "$existing" != "$GITHUB_SHA" ]]; then
+            echo "::error::$tag already points to $existing, expected $GITHUB_SHA"
+            exit 1
+          fi
 
   build:
     needs: plan
@@ -165,14 +183,19 @@ jobs:
           Path('latest.json').write_text(json.dumps(manifest, indent=2) + '\n')
           PY
           tag="v$VERSION"
-          flags=(--latest=false)
-          if [[ "$CHANNEL" == dev ]]; then
-            flags+=(--prerelease)
-          else
-            flags=() # GitHub chooses the latest stable release by version/date.
-          fi
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release $tag already exists; refusing to overwrite its signed assets."
             exit 1
           fi
-          gh release create "$tag" * --repo "$GITHUB_REPOSITORY" --target "$SHA" --title "AppRunner $VERSION" --generate-notes "${flags[@]}"
+          # Publishing with an explicit historical SHA can require workflow write
+          # access if the default branch's workflows changed during the build.
+          actual=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha')
+          if [[ "$actual" != "$SHA" ]]; then
+            echo "::error::$tag points to $actual, expected the built commit $SHA"
+            exit 1
+          fi
+          flags=(--verify-tag --title "AppRunner $VERSION" --generate-notes)
+          if [[ "$CHANNEL" == dev ]]; then
+            flags+=(--latest=false --prerelease)
+          fi
+          gh release create "$tag" * --repo "$GITHUB_REPOSITORY" "${flags[@]}"
