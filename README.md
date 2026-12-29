@@ -37,7 +37,7 @@ You may see **App Runner** in the installer or the operating system. Install the
 ## Run your first project
 
 1. Select **+ Add app** and choose a project folder. For a monorepo, choose the root folder.
-2. Check the configuration tabs. AppRunner looks for Spring Boot (Maven) and TanStack Start projects. If it finds neither, it creates a custom configuration for you to fill in.
+2. Check the configuration tabs. AppRunner looks for Spring Boot (Maven or Gradle) and TanStack Start projects. If it finds neither, it creates a custom configuration for you to fill in.
 3. Open **Settings** to review the working folder, command and environment. Use **+** beside the tabs to add another configuration.
 4. Select **Run** for one service or **Run all** for the whole app. Follow startup in **Console** and select **Open in browser** when AppRunner detects a URL.
 
@@ -51,6 +51,8 @@ For example, a single project called `Atlas` could have these three configuratio
 
 For a Python module, enter the module name alone. AppRunner looks for `.venv` or `venv` in the working folder and its parents. Custom commands also support Python scripts, executable commands and package scripts for npm, pnpm, Yarn and Bun.
 
+In **Settings**, choose **Save secret** to store a new environment value in macOS Keychain or Windows Credential Manager. Choose **Secure** to move an existing plain value there. **Add plain** saves values in `apps.json`.
+
 ## Start services in order
 
 Select **+ Group** to combine configurations from different projects. Tick the ones you need, use the arrows to set their order and select **Save**. Start the group with the play button in the sidebar.
@@ -59,7 +61,7 @@ In this example, **Local stack** starts the Atlas API, web app and worker, then 
 
 ![Edit group dialog with four configurations in launch order and the wait option enabled](docs/images/group.png)
 
-With **Wait for each configuration to be ready** enabled, AppRunner watches for the configured startup message before moving on. A configuration without a readiness pattern counts as running immediately. The sequence also advances if a process fails or the three-minute wait expires.
+With **Wait for each configuration to be ready** enabled, AppRunner watches for the configured startup message before moving on. A configuration without a readiness pattern counts as running immediately. A launch failure, crash or three-minute readiness timeout stops the sequence and shows an error. Stopping a member cancels the rest of the pending launches.
 
 ## Find a port conflict
 
@@ -78,10 +80,10 @@ Here, the Beacon gateway needs port `9090`, but a Java process already holds it.
 | Manage local dependencies | **Start services** or **Stop services** when a Compose file is detected. |
 | Keep services alive when you close AppRunner | Enable **Keep apps running**, then relaunch AppRunner before starting your services. |
 
-By default, closing AppRunner stops the apps it launched. With the background host enabled, reopening AppRunner restores their status and recent console output. One-off terminals close with the window.
+By default, closing AppRunner stops the apps it launched. With the background host enabled, reopening AppRunner restores their status and recent console output. One-off terminals close with the window. Turn **Keep apps running** off to stop managed services on the next close or update.
 
 ## Updates and development
 
-**Production** is the default update channel. Choose **Development** to include prereleases. When updating with the background host active, choose **Continue** to keep services running or **Terminate** to stop them.
+**Production** is the default update channel. Choose **Development** to include prereleases. When updating with the background host connected and enabled, choose **Continue** to keep services running or **Terminate** to stop them.
 
 AppRunner uses Tauri 2, Rust, React, TypeScript and xterm.js. See the [developer guide](docs/development.md) for build commands, tests, configuration paths, launch profiles and release signing.

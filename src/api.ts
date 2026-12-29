@@ -52,9 +52,11 @@ export interface StateEvent {
   state: RunState;
   url: string | null;
   exitCode: number | null;
+  pid?: number | null;
 }
 
 export interface Snapshot {
+  configError?: string | null;
   config: { apps: App[]; groups: Group[] };
   profiles: Profile[];
   states: StateEvent[];
@@ -128,7 +130,23 @@ export interface PortRow {
   conflicts: PortConflict[];
 }
 
+export interface PortOverview {
+  rows: PortRow[];
+  inventoryAvailable: boolean;
+  dockerUnknown: string[];
+}
+
+export interface LogPage {
+  data: string;
+  cursor: string;
+  reset: boolean;
+}
+
 export interface CommandPreview {
+  customEnv?: string[];
+  windows: boolean;
+  program: string;
+  args: string[];
   command: string;
   cwd: string;
   env: Record<string, string>;
@@ -140,14 +158,16 @@ export const api = {
   addConfig: (appId: string, folder: string, profileId?: string) =>
     invoke<LaunchConfig>("add_config", { appId, folder, profileId: profileId ?? null }),
   removeConfig: (appId: string, configId: string) => invoke<void>("remove_config", { appId, configId }),
-  saveApp: (app: App) => invoke<void>("save_app", { app }),
+  saveApp: (app: App) => invoke<Record<string, string>>("save_app", { app }),
   removeApp: (id: string) => invoke<void>("remove_app", { id }),
   saveGroup: (group: Group) => invoke<void>("save_group", { group }),
   removeGroup: (id: string) => invoke<void>("remove_group", { id }),
-  configOptions: (id: string) => invoke<Record<string, string[]>>("config_options", { id }),
+  configOptions: (id: string, folder: string) =>
+    invoke<Record<string, string[]>>("config_options", { id, folder }),
   previewCommand: (appPath: string, config: LaunchConfig) =>
     invoke<CommandPreview>("preview_command", { appPath, config }),
-  portsOverview: () => invoke<PortRow[]>("ports_overview"),
+  portsOverview: (refresh: boolean, dockerRunning: boolean) =>
+    invoke<PortOverview>("ports_overview", { refresh, dockerRunning }),
   portIsFree: (port: number) => invoke<boolean>("port_is_free", { port }),
   freePort: (start: number) => invoke<number | null>("free_port", { start }),
   startConfig: (id: string) => invoke<void>("start_config", { id }),
@@ -172,18 +192,21 @@ export const api = {
   hostInfo: () => invoke<HostInfo>("host_info"),
   setBackgroundHost: (enabled: boolean) => invoke<void>("set_background_host", { enabled }),
   hostKillStale: () => invoke<void>("host_kill_stale"),
-  composeInfo: (id: string) => invoke<ComposeInfo>("compose_info", { id }),
-  composeUp: (id: string) => invoke<string>("compose_up", { id }),
-  composeStop: (id: string) => invoke<string>("compose_stop", { id }),
+  composeInfo: (id: string, expected: string) => invoke<ComposeInfo>("compose_info", { id, expected }),
+  composeUp: (id: string, expected: string) => invoke<string>("compose_up", { id, expected }),
+  composeStop: (id: string, expected: string) => invoke<string>("compose_stop", { id, expected }),
   openShell: (appId: string, configId: string | null, rows: number, cols: number) =>
     invoke<string>("open_shell", { appId, configId, rows, cols }),
   writeShell: (id: string, data: string) => invoke<void>("write_shell", { id, data }),
   resizeShell: (id: string, rows: number, cols: number) => invoke<void>("resize_shell", { id, rows, cols }),
   closeShell: (id: string) => invoke<void>("close_shell", { id }),
-  getBuffer: (id: string) => invoke<string>("get_buffer", { id }),
+  readLog: (id: string, cursor: string) => invoke<LogPage>("read_log", { id, cursor }),
+  clearLog: (id: string) => invoke<void>("clear_log", { id }),
+  storeSecret: (id: string, key: string, value: string) => invoke<void>("store_secret", { id, key, value }),
+  closeLauncher: () => invoke<void>("close_launcher"),
 };
 
-/** Summary state of several configs: running beats starting beats crashed. */
+/** Summary state of several configs: stopping and starting take precedence. */
 export function combinedState(states: Array<RunState | undefined>): RunState {
   for (const s of ["stopping", "starting", "running", "crashed"] as RunState[]) if (states.includes(s)) return s;
   return "stopped";

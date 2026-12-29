@@ -13,7 +13,7 @@ pub fn is_free(port: u16) -> bool {
 
 /// First free port at or after `start`, scanning up to 200 ports.
 pub fn find_free(start: u16) -> Option<u16> {
-    (start..start.saturating_add(200)).find(|p| is_free(*p))
+    (start.max(1)..=start.max(1).saturating_add(199)).find(|p| is_free(*p))
 }
 
 #[cfg(test)]
@@ -30,7 +30,9 @@ mod tests {
 
     #[test]
     fn detects_ipv6_loopback_only_server() {
-        let Ok(l) = TcpListener::bind(("::1", 0)) else { return };
+        let Ok(l) = TcpListener::bind(("::1", 0)) else {
+            return;
+        };
         assert!(!is_free(l.local_addr().unwrap().port()));
     }
 }

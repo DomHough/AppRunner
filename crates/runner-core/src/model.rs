@@ -58,10 +58,17 @@ pub struct Field {
 #[serde(rename_all = "camelCase")]
 pub enum Launcher {
     /// `mvnw` (or `mvnw.cmd`) in the project if present, otherwise `mvn`.
-    Maven { goals: Vec<String> },
+    Maven {
+        goals: Vec<String>,
+    },
     /// Runs `<package manager> run <script>`; manager comes from the `pm` field or lockfile.
-    Node { script: String },
-    Custom { program: String, args: Vec<String> },
+    Node {
+        script: String,
+    },
+    Custom {
+        program: String,
+        args: Vec<String>,
+    },
     /// User-entered command, see `launch::custom_command`: a command line, a Python
     /// module/script or a package script, chosen by the configuration's `kind` value.
     CustomCommand,
@@ -177,7 +184,13 @@ impl From<RawApp> for App {
                 });
             }
         }
-        App { id: r.id, name: r.name, path: r.path, configs, wait_for_ready: r.wait_for_ready }
+        App {
+            id: r.id,
+            name: r.name,
+            path: r.path,
+            configs,
+            wait_for_ready: r.wait_for_ready,
+        }
     }
 }
 
@@ -232,6 +245,12 @@ pub fn default_generated() -> Vec<String> {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { apps: vec![], groups: vec![], generated_file_patterns: default_generated(), background_host: false, release_channel: ReleaseChannel::Prod }
+        Config {
+            apps: vec![],
+            groups: vec![],
+            generated_file_patterns: default_generated(),
+            background_host: false,
+            release_channel: ReleaseChannel::Prod,
+        }
     }
 }

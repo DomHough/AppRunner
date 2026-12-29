@@ -8,11 +8,17 @@ pub const TANSTACK_START: &str = "tanstack-start";
 pub const CUSTOM: &str = "custom";
 
 fn env(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-    pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
 }
 
 fn rule(file: &str, contains: &str) -> DetectRule {
-    DetectRule { file: file.into(), contains: contains.into() }
+    DetectRule {
+        file: file.into(),
+        contains: contains.into(),
+    }
 }
 
 /// Profiles that ship with the app. User-defined profiles can be added later
@@ -31,9 +37,14 @@ pub fn builtin() -> Vec<Profile> {
                 goals: vec!["spring-boot:run".into(), "-Dstyle.color=always".into()],
             },
             ready_pattern: Some(r"Started \S+ in [\d.]+ seconds".into()),
-            url_pattern: Some(r"(?:Tomcat|Jetty|Netty|Undertow) started on ports?(?:\(s\))?:?\s+(\d+)".into()),
+            url_pattern: Some(
+                r"(?:Tomcat|Jetty|Netty|Undertow) started on ports?(?:\(s\))?:?\s+(\d+)".into(),
+            ),
             url_template: Some("http://localhost:{1}".into()),
-            env: env(&[("SPRING_OUTPUT_ANSI_ENABLED", "always"), ("TERM", "xterm-256color")]),
+            env: env(&[
+                ("SPRING_OUTPUT_ANSI_ENABLED", "always"),
+                ("TERM", "xterm-256color"),
+            ]),
             fields: vec![
                 Field {
                     key: "port".into(),
@@ -81,7 +92,9 @@ pub fn builtin() -> Vec<Profile> {
                 rule("package.json", "@tanstack/solid-start"),
                 rule("package.json", "@tanstack/start"),
             ],
-            launcher: Launcher::Node { script: "dev".into() },
+            launcher: Launcher::Node {
+                script: "dev".into(),
+            },
             ready_pattern: Some(r"Local:\s+https?://".into()),
             url_pattern: Some(r"Local:\s+(https?://\S+)".into()),
             url_template: Some("{1}".into()),
@@ -113,9 +126,17 @@ pub fn builtin() -> Vec<Profile> {
             detect: vec![],
             launcher: Launcher::CustomCommand,
             ready_pattern: None,
-            url_pattern: Some(r#"(https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])(?::\d+)?[^\s'"<>)]*)"#.into()),
+            url_pattern: Some(
+                r#"(https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])(?::\d+)?[^\s'"<>)]*)"#
+                    .into(),
+            ),
             url_template: Some("{1}".into()),
-            env: env(&[("FORCE_COLOR", "1"), ("PYTHONUNBUFFERED", "1"), ("PYTHONIOENCODING", "utf-8"), ("TERM", "xterm-256color")]),
+            env: env(&[
+                ("FORCE_COLOR", "1"),
+                ("PYTHONUNBUFFERED", "1"),
+                ("PYTHONIOENCODING", "utf-8"),
+                ("TERM", "xterm-256color"),
+            ]),
             fields: vec![
                 Field {
                     key: "python".into(),
@@ -185,7 +206,10 @@ pub fn discover(root: &Path, profiles: &[Profile]) -> Vec<Found> {
 
 fn walk(dir: &Path, rel: &str, depth: u32, profiles: &[Profile], out: &mut Vec<Found>) {
     if let Some(p) = detect(dir, profiles) {
-        out.push(Found { folder: rel.to_string(), profile_id: p.id.clone() });
+        out.push(Found {
+            folder: rel.to_string(),
+            profile_id: p.id.clone(),
+        });
         return;
     }
     if depth >= 2 {
@@ -197,11 +221,21 @@ fn walk(dir: &Path, rel: &str, depth: u32, profiles: &[Profile], out: &mut Vec<F
         .flatten()
         .filter(|e| e.path().is_dir())
         .map(|e| e.file_name().to_string_lossy().to_string())
-        .filter(|n| !n.starts_with('.') && !matches!(n.as_str(), "node_modules" | "target" | "build" | "dist" | "out"))
+        .filter(|n| {
+            !n.starts_with('.')
+                && !matches!(
+                    n.as_str(),
+                    "node_modules" | "target" | "build" | "dist" | "out"
+                )
+        })
         .collect();
     subs.sort();
     for sub in subs {
-        let child = if rel.is_empty() { sub.clone() } else { format!("{rel}/{sub}") };
+        let child = if rel.is_empty() {
+            sub.clone()
+        } else {
+            format!("{rel}/{sub}")
+        };
         walk(&dir.join(&sub), &child, depth + 1, profiles, out);
     }
 }
@@ -220,7 +254,9 @@ pub fn detect_package_manager(dir: &Path) -> &'static str {
 }
 
 fn home() -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from)
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
 }
 
 fn spring_profiles(dir: &Path) -> Vec<String> {
@@ -229,11 +265,17 @@ fn spring_profiles(dir: &Path) -> Vec<String> {
     for d in [res.clone(), res.join("config"), dir.join("config")] {
         for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
             let name = e.file_name().to_string_lossy().to_string();
-            if !name.starts_with("application") || !(name.ends_with(".yml") || name.ends_with(".yaml") || name.ends_with(".properties")) {
+            if !name.starts_with("application")
+                || !(name.ends_with(".yml")
+                    || name.ends_with(".yaml")
+                    || name.ends_with(".properties"))
+            {
                 continue;
             }
             if let Some(stem) = name.strip_prefix("application-").and_then(|r| {
-                r.strip_suffix(".yml").or_else(|| r.strip_suffix(".yaml")).or_else(|| r.strip_suffix(".properties"))
+                r.strip_suffix(".yml")
+                    .or_else(|| r.strip_suffix(".yaml"))
+                    .or_else(|| r.strip_suffix(".properties"))
             }) {
                 found.push(stem.to_string());
             }
@@ -324,9 +366,10 @@ pub fn resolve_options(profile: &Profile, dir: &Path) -> BTreeMap<String, Vec<St
                 OptionsSource::SpringProfiles => spring_profiles(dir),
                 OptionsSource::Jdks => jdks(),
                 OptionsSource::PythonEnvs => python_envs(dir),
-                OptionsSource::PackageManagers => {
-                    ["bun", "pnpm", "yarn", "npm"].iter().map(|s| s.to_string()).collect()
-                }
+                OptionsSource::PackageManagers => ["bun", "pnpm", "yarn", "npm"]
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect(),
             };
             Some((f.key.clone(), list))
         })
@@ -358,7 +401,11 @@ mod tests {
             "spring:\n  profiles:\n    group:\n      prodlike:\n        - prod\n        - metrics\n      qa: [a, b]\nserver:\n  port: 1\n",
         )
         .unwrap();
-        std::fs::write(res.join("application-local.properties"), "spring.profiles.group.mine=local,dev\n").unwrap();
+        std::fs::write(
+            res.join("application-local.properties"),
+            "spring.profiles.group.mine=local,dev\n",
+        )
+        .unwrap();
         let opts = resolve_options(&builtin()[0], root.path());
         assert_eq!(opts["profiles"], vec!["local", "mine", "prodlike", "qa"]);
     }
@@ -369,7 +416,11 @@ mod tests {
         let profiles = builtin();
         assert!(detect(dir.path(), &profiles).is_none());
 
-        std::fs::write(dir.path().join("pom.xml"), "<artifactId>spring-boot-starter</artifactId>").unwrap();
+        std::fs::write(
+            dir.path().join("pom.xml"),
+            "<artifactId>spring-boot-starter</artifactId>",
+        )
+        .unwrap();
         assert_eq!(detect(dir.path(), &profiles).unwrap().id, SPRING_BOOT);
         let res = dir.path().join("src/main/resources");
         std::fs::create_dir_all(&res).unwrap();
@@ -380,7 +431,11 @@ mod tests {
         assert_eq!(opts["profiles"], vec!["local", "prod"]);
 
         let ts = tempfile::tempdir().unwrap();
-        std::fs::write(ts.path().join("package.json"), r#"{"dependencies":{"@tanstack/react-start":"1"}}"#).unwrap();
+        std::fs::write(
+            ts.path().join("package.json"),
+            r#"{"dependencies":{"@tanstack/react-start":"1"}}"#,
+        )
+        .unwrap();
         std::fs::write(ts.path().join("pnpm-lock.yaml"), "").unwrap();
         assert_eq!(detect(ts.path(), &profiles).unwrap().id, TANSTACK_START);
         assert_eq!(detect_package_manager(ts.path()), "pnpm");
@@ -396,15 +451,31 @@ mod tests {
         std::fs::create_dir_all(&be).unwrap();
         std::fs::create_dir_all(fe.join("node_modules/x")).unwrap();
         std::fs::write(be.join("pom.xml"), "spring-boot").unwrap();
-        std::fs::write(fe.join("package.json"), r#"{"dependencies":{"@tanstack/react-start":"1"}}"#).unwrap();
+        std::fs::write(
+            fe.join("package.json"),
+            r#"{"dependencies":{"@tanstack/react-start":"1"}}"#,
+        )
+        .unwrap();
         let found = discover(root.path(), &profiles);
-        let got: Vec<_> = found.iter().map(|f| (f.folder.as_str(), f.profile_id.as_str())).collect();
-        assert_eq!(got, vec![("backend", SPRING_BOOT), ("frontend", TANSTACK_START)]);
+        let got: Vec<_> = found
+            .iter()
+            .map(|f| (f.folder.as_str(), f.profile_id.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![("backend", SPRING_BOOT), ("frontend", TANSTACK_START)]
+        );
 
         let mono = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(mono.path().join("apps/api")).unwrap();
         std::fs::write(mono.path().join("apps/api/pom.xml"), "spring-boot").unwrap();
         let got = discover(mono.path(), &profiles);
-        assert_eq!(got, vec![Found { folder: "apps/api".into(), profile_id: SPRING_BOOT.into() }]);
+        assert_eq!(
+            got,
+            vec![Found {
+                folder: "apps/api".into(),
+                profile_id: SPRING_BOOT.into()
+            }]
+        );
     }
 }

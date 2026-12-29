@@ -9,11 +9,19 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// File names `docker compose` itself looks for, in its order of preference.
-pub const COMPOSE_FILES: [&str; 4] = ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
+pub const COMPOSE_FILES: [&str; 4] = [
+    "compose.yaml",
+    "compose.yml",
+    "docker-compose.yaml",
+    "docker-compose.yml",
+];
 
 /// First compose file in `dir` (not searching parents or children).
 pub fn compose_in(dir: &Path) -> Option<PathBuf> {
-    COMPOSE_FILES.iter().map(|n| dir.join(n)).find(|p| p.is_file())
+    COMPOSE_FILES
+        .iter()
+        .map(|n| dir.join(n))
+        .find(|p| p.is_file())
 }
 
 /// The compose file an app needs: the launch configuration's working folder
@@ -46,7 +54,11 @@ fn docker_cmd() -> Command {
 
 /// Runs a command, giving up (and killing it) after `limit`.
 fn run_limited(mut cmd: Command, limit: Duration) -> std::io::Result<bool> {
-    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
     let start = Instant::now();
     loop {
         if let Some(status) = child.try_wait()? {
@@ -75,37 +87,115 @@ pub fn status() -> DockerStatus {
 /// Where Docker Desktop lives on Windows (all-users install, then per-user).
 fn desktop_exe() -> Option<PathBuf> {
     let rel = "Docker/Docker/Docker Desktop.exe";
-    let machine = ["ProgramW6432", "ProgramFiles"].iter().filter_map(|v| std::env::var_os(v)).map(|b| PathBuf::from(b).join(rel));
-    let user = std::env::var_os("LOCALAPPDATA").map(|b| PathBuf::from(b).join("Programs").join(rel));
+    let machine = ["ProgramW6432", "ProgramFiles"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(|b| PathBuf::from(b).join(rel));
+    let user =
+        std::env::var_os("LOCALAPPDATA").map(|b| PathBuf::from(b).join("Programs").join(rel));
     machine.chain(user).find(|p| p.is_file())
 }
 
 /// Launches Docker Desktop and returns immediately; poll [`status`] for readiness.
 pub fn start_desktop() -> Result<()> {
-    if cfg!(not(windows)) {
-        return Err(anyhow!("Starting Docker is only supported on Windows (Docker Desktop)"));
+    if cfg!(target_os = "macos") {
+        let status = Command::new("/usr/bin/open")
+            .args(["-a", "Docker"])
+            .status()?;
+        return if status.success() {
+            Ok(())
+        } else {
+            Err(anyhow!("Could not open Docker Desktop"))
+        };
     }
-    let exe = desktop_exe().ok_or_else(|| anyhow!("Docker Desktop was not found. Install it from docker.com"))?;
-    Command::new(exe).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+    let exe = desktop_exe()
+        .ok_or_else(|| anyhow!("Docker Desktop was not found. Install it from docker.com"))?;
+    Command::new(exe)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
     Ok(())
 }
 
 fn compose(file: &Path, args: &[&str]) -> Result<std::process::Output> {
     let dir = file.parent().ok_or_else(|| anyhow!("bad compose path"))?;
-    let name = file.file_name().ok_or_else(|| anyhow!("bad compose path"))?;
+    let name = file
+        .file_name()
+        .ok_or_else(|| anyhow!("bad compose path"))?;
     let mut c = docker_cmd();
-    c.current_dir(dir).arg("compose").arg("-f").arg(name).args(args);
-    c.stdin(Stdio::null()).output().map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            anyhow!("docker was not found on PATH")
-        } else {
-            e.into()
+    c.current_dir(dir)
+        .arg("compose")
+        .arg("-f")
+        .arg(name)
+        .args(args);
+    let mut child = c
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let timeout = if args.first() == Some(&"ps") { 6 } else { 300 };
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    fn drain(
+        mut pipe: impl std::io::Read + Send + 'static,
+        tx: std::sync::mpsc::Sender<(bool, Vec<u8>)>,
+        error: bool,
+    ) {
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 8192];
+            let mut tail = Vec::new();
+            while let Ok(n) = pipe.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                tail.extend_from_slice(&buf[..n]);
+                if tail.len() > 256 * 1024 {
+                    tail.drain(..128 * 1024);
+                }
+            }
+            let _ = tx.send((error, tail));
+        });
+    }
+    drain(stdout, tx.clone(), false);
+    drain(stderr, tx, true);
+    let end = Instant::now() + Duration::from_secs(timeout);
+    let status = loop {
+        if let Some(s) = child.try_wait()? {
+            break s;
         }
-    })
+        if Instant::now() >= end {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(anyhow!("Docker Compose timed out"));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let mut output = std::process::Output {
+        status,
+        stdout: vec![],
+        stderr: vec![],
+    };
+    for _ in 0..2 {
+        let (error, bytes) = rx.recv_timeout(end.saturating_duration_since(Instant::now()))?;
+        if error {
+            output.stderr = bytes
+        } else {
+            output.stdout = bytes
+        }
+    }
+    Ok(output)
 }
 
 fn text(out: &std::process::Output) -> String {
-    format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).trim().to_string()
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+    .trim()
+    .to_string()
 }
 
 fn checked(out: std::process::Output) -> Result<String> {
@@ -127,12 +217,17 @@ pub fn stop(file: &Path) -> Result<String> {
 }
 
 /// Names of the services currently running for this compose file.
-pub fn running_services(file: &Path) -> Vec<String> {
-    compose(file, &["ps", "--services", "--status", "running"])
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect())
-        .unwrap_or_default()
+pub fn running_services(file: &Path) -> Result<Vec<String>> {
+    let out = compose(file, &["ps", "--services", "--status", "running"])?;
+    if !out.status.success() {
+        return Err(anyhow!("{}", text(&out)));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect())
 }
 
 #[cfg(test)]
@@ -147,9 +242,15 @@ mod tests {
         assert!(find_compose(root.path(), &sub).is_none());
 
         std::fs::write(root.path().join("docker-compose.yml"), "").unwrap();
-        assert_eq!(find_compose(root.path(), &sub).unwrap(), root.path().join("docker-compose.yml"));
+        assert_eq!(
+            find_compose(root.path(), &sub).unwrap(),
+            root.path().join("docker-compose.yml")
+        );
 
         std::fs::write(sub.join("compose.yaml"), "").unwrap();
-        assert_eq!(find_compose(root.path(), &sub).unwrap(), sub.join("compose.yaml"));
+        assert_eq!(
+            find_compose(root.path(), &sub).unwrap(),
+            sub.join("compose.yaml")
+        );
     }
 }

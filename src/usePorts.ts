@@ -1,35 +1,28 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, type App, type PortRow, type StateEvent } from "./api";
+import { useCallback, useMemo, useState } from "react";
+import { api, type PortOverview, type StateEvent } from "./api";
+import { usePoll } from "./usePoll";
 
-const POLL_MS = 4000;
-
-/** Ports matrix data: refreshed on a timer and whenever a config changes state or the app list changes. */
-export function usePorts(states: Record<string, StateEvent>, apps: App[]) {
-  const [rows, setRows] = useState<PortRow[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  const refresh = useCallback(async () => {
-    try {
-      setRows(await api.portsOverview());
-    } catch {
-      /* transient; next tick retries */
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  const stateKey = useMemo(
-    () => Object.values(states).map((s) => `${s.id}:${s.state}`).join(","),
-    [states],
+export function usePorts(
+  states: Record<string, StateEvent>,
+  compose: Record<string, string>,
+  visible: boolean,
+  dockerRunning: boolean,
+) {
+  const [result, setResult] = useState<PortOverview | null>();
+  const load = useCallback(
+    (manual: boolean) => api.portsOverview(manual, visible && dockerRunning),
+    [dockerRunning, visible],
   );
-  const appKey = useMemo(() => JSON.stringify(apps), [apps]);
-
-  useEffect(() => {
-    void refresh();
-    const t = setInterval(() => void refresh(), POLL_MS);
-    return () => clearInterval(t);
-  }, [refresh, stateKey, appKey]);
-
-  const conflicts = rows.filter((r) => r.conflicts.length > 0).length;
-  return { rows, loading, conflicts, refresh };
+  const revision = useMemo(() => ({ states, compose }), [states, compose]);
+  const refresh = usePoll(load, setResult, visible ? 5000 : 60000, revision);
+  const rows = result?.rows ?? [];
+  const conflicts = rows.filter((row) => row.conflicts.length > 0).length;
+  return {
+    rows,
+    loading: result === undefined,
+    available: result?.inventoryAvailable ?? false,
+    dockerUnknown: result?.dockerUnknown ?? [],
+    conflicts,
+    refresh,
+  };
 }

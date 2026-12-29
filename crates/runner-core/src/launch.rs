@@ -6,7 +6,6 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-
 /// Everything the process manager needs to start an app.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,7 +18,7 @@ pub struct LaunchSpec {
     pub ready_pattern: Option<String>,
     pub url_pattern: Option<String>,
     pub url_template: Option<String>,
-    /// Human-readable command line, shown at the top of the console.
+    /// Human-readable command line for the settings preview.
     pub display: String,
 }
 
@@ -33,13 +32,22 @@ fn value_string(v: &Value) -> Option<String> {
         Value::String(s) => Some(s.trim().to_string()),
         Value::Array(a) => {
             let parts: Vec<String> = a.iter().filter_map(value_string).collect();
-            if parts.is_empty() { None } else { Some(parts.join(",")) }
+            if parts.is_empty() {
+                None
+            } else {
+                Some(parts.join(","))
+            }
         }
         Value::Object(_) => None,
     }
 }
 
-pub fn build(app: &App, cfg: &LaunchConfig, profile: &Profile, windows: bool) -> Result<LaunchSpec> {
+pub fn build(
+    app: &App,
+    cfg: &LaunchConfig,
+    profile: &Profile,
+    windows: bool,
+) -> Result<LaunchSpec> {
     let dir = cfg.dir(&app.path);
     if !dir.is_dir() {
         bail!("Folder not found: {}", dir.display());
@@ -50,14 +58,20 @@ pub fn build(app: &App, cfg: &LaunchConfig, profile: &Profile, windows: bool) ->
 
     for f in &profile.fields {
         let raw = cfg.values.get(&f.key).or(f.default.as_ref());
-        let Some(value) = raw.and_then(value_string) else { continue };
+        let Some(value) = raw.and_then(value_string) else {
+            continue;
+        };
         let target = cfg.targets.get(&f.key).or(f.target.as_ref());
         match target {
             Some(Target::Env(name)) => {
                 env.insert(name.clone(), value);
             }
             Some(Target::Arg(template)) => {
-                field_args.extend(template.split_whitespace().map(|p| p.replace("{value}", &value)));
+                field_args.extend(
+                    template
+                        .split_whitespace()
+                        .map(|p| p.replace("{value}", &value)),
+                );
             }
             None => {}
         }
@@ -65,6 +79,35 @@ pub fn build(app: &App, cfg: &LaunchConfig, profile: &Profile, windows: bool) ->
     env.extend(cfg.extra_env.clone());
 
     let (mut program, mut args) = match &profile.launcher {
+        Launcher::Maven { .. }
+            if !dir.join("pom.xml").is_file()
+                && ["build.gradle", "build.gradle.kts"]
+                    .iter()
+                    .any(|f| dir.join(f).is_file()) =>
+        {
+            let wrapper = dir.join(if windows { "gradlew.bat" } else { "gradlew" });
+            let program = if wrapper.is_file() {
+                if windows {
+                    ".\\gradlew.bat".into()
+                } else {
+                    wrapper.to_string_lossy().into_owned()
+                }
+            } else if windows {
+                "gradle.bat".into()
+            } else {
+                "gradle".into()
+            };
+            let mut args = vec!["bootRun".into(), "--console=plain".into()];
+            for arg in field_args {
+                if let Some(value) = arg.strip_prefix("-Dspring-boot.run.jvmArguments=") {
+                    env.entry("JAVA_TOOL_OPTIONS".into())
+                        .or_insert_with(|| value.to_owned());
+                } else {
+                    args.push(arg);
+                }
+            }
+            (program, args)
+        }
         Launcher::Maven { goals } => {
             let wrapper = dir.join(if windows { "mvnw.cmd" } else { "mvnw" });
             let program = if wrapper.exists() {
@@ -95,7 +138,14 @@ pub fn build(app: &App, cfg: &LaunchConfig, profile: &Profile, windows: bool) ->
                 args.push("--".into());
             }
             args.extend(field_args);
-            (if windows { format!("{pm}.cmd") } else { pm.clone() }, args)
+            (
+                if windows && pm != "bun" {
+                    format!("{pm}.cmd")
+                } else {
+                    pm.clone()
+                },
+                args,
+            )
         }
         Launcher::CustomCommand => custom_command(cfg, dir, windows, &mut env)?,
         Launcher::Custom { program, args } => {
@@ -105,8 +155,21 @@ pub fn build(app: &App, cfg: &LaunchConfig, profile: &Profile, windows: bool) ->
         }
     };
 
-    let display = std::iter::once(program.as_str()).chain(args.iter().map(String::as_str)).map(quote).collect::<Vec<_>>().join(" ");
-    if windows && !is_absolute(&program) {
+    let display = std::iter::once(program.as_str())
+        .chain(args.iter().map(String::as_str))
+        .map(quote)
+        .collect::<Vec<_>>()
+        .join(" ");
+    if program.trim().is_empty() {
+        bail!("Enter a program to run")
+    }
+    if windows && windows_shim(&program) {
+        if std::iter::once(&program)
+            .chain(args.iter())
+            .any(|v| v.contains(['&', '|', '<', '>', '^', '%', '!', '\r', '\n', '"']))
+        {
+            bail!("Unsafe batch argument. Use a direct executable or an environment variable for shell metacharacters.");
+        }
         // .cmd shims (mvn, npm, pnpm, yarn) need cmd.exe to run.
         args.insert(0, program);
         args.insert(0, "/C".into());
@@ -133,12 +196,21 @@ pub fn build(app: &App, cfg: &LaunchConfig, profile: &Profile, windows: bool) ->
 }
 
 fn quote(s: &str) -> String {
-    if s.is_empty() || s.contains(char::is_whitespace) { format!("\"{s}\"") } else { s.to_string() }
+    if s.is_empty() || s.contains(char::is_whitespace) {
+        format!("\"{s}\"")
+    } else {
+        s.to_string()
+    }
 }
 
-/// Windows or Unix absolute path (checked by shape, so it works for either on any host).
-fn is_absolute(p: &str) -> bool {
-    p.starts_with('/') || p.starts_with("\\\\") || p.as_bytes().get(1) == Some(&b':')
+fn windows_shim(program: &str) -> bool {
+    let p = program.to_ascii_lowercase();
+    p.ends_with(".cmd")
+        || p.ends_with(".bat")
+        || matches!(
+            p.as_str(),
+            "npm" | "npx" | "pnpm" | "yarn" | "mvn" | "gradle"
+        )
 }
 
 /// Splits a command line into words. Single or double quotes group words; there is
@@ -182,7 +254,12 @@ fn venv_paths(root: &Path, windows: bool) -> (PathBuf, String) {
 /// `command` (a command line), `python-module`, `python-script` or `package-script`.
 /// A chosen (or, for Python kinds, detected) virtual environment is activated the way
 /// `activate` does it: `VIRTUAL_ENV` set and its scripts folder first on `PATH`.
-fn custom_command(cfg: &LaunchConfig, dir: &Path, windows: bool, env: &mut BTreeMap<String, String>) -> Result<(String, Vec<String>)> {
+fn custom_command(
+    cfg: &LaunchConfig,
+    dir: &Path,
+    windows: bool,
+    env: &mut BTreeMap<String, String>,
+) -> Result<(String, Vec<String>)> {
     let text = |k: &str| cfg.values.get(k).and_then(value_string).unwrap_or_default();
     let kind = match text("kind").as_str() {
         "" => "command".to_string(),
@@ -207,13 +284,20 @@ fn custom_command(cfg: &LaunchConfig, dir: &Path, windows: bool, env: &mut BTree
     } else {
         None
     };
-    let mut interpreter = if windows { "python".to_string() } else { "python3".to_string() };
+    let mut interpreter = if windows {
+        "python".to_string()
+    } else {
+        "python3".to_string()
+    };
     if let Some(root) = &venv {
         let (bin, exe) = venv_paths(root, windows);
         let sep = if windows { ';' } else { ':' };
         let path = std::env::var("PATH").unwrap_or_default();
         env.insert("VIRTUAL_ENV".into(), root.to_string_lossy().to_string());
-        env.insert("PATH".into(), format!("{}{sep}{path}", bin.to_string_lossy()));
+        env.insert(
+            "PATH".into(),
+            format!("{}{sep}{path}", bin.to_string_lossy()),
+        );
         interpreter = exe;
     }
 
@@ -229,13 +313,22 @@ fn custom_command(cfg: &LaunchConfig, dir: &Path, windows: bool, env: &mut BTree
             (interpreter, args)
         }
         "package-script" => {
-            let pm = Some(text("pm")).filter(|p| !p.is_empty()).unwrap_or_else(|| detect_package_manager(dir).to_string());
+            let pm = Some(text("pm"))
+                .filter(|p| !p.is_empty())
+                .unwrap_or_else(|| detect_package_manager(dir).to_string());
             let mut args = vec!["run".to_string(), main];
             if pm == "npm" && !extra.is_empty() {
                 args.push("--".into());
             }
             args.extend(extra);
-            (if windows { format!("{pm}.cmd") } else { pm }, args)
+            (
+                if windows && pm != "bun" {
+                    format!("{pm}.cmd")
+                } else {
+                    pm
+                },
+                args,
+            )
         }
         _ => {
             let mut words = split_command(&main);
@@ -283,14 +376,18 @@ mod tests {
         let (app, mut a) = app(dir.path(), SPRING_BOOT);
         a.values.insert("port".into(), json!(8081));
         a.values.insert("profiles".into(), json!(["local", "dev"]));
-        a.values.insert("jvmArgs".into(), json!("-Xmx512m -Dfoo=bar"));
+        a.values
+            .insert("jvmArgs".into(), json!("-Xmx512m -Dfoo=bar"));
         let s = build(&app, &a, &profile(SPRING_BOOT), false).unwrap();
         assert_eq!(s.program, "mvn");
         assert_eq!(s.env["SERVER_PORT"], "8081");
         assert_eq!(s.env["SPRING_PROFILES_ACTIVE"], "local,dev");
         assert_eq!(s.env["SPRING_OUTPUT_ANSI_ENABLED"], "always");
         assert_eq!(s.args[0], "spring-boot:run");
-        assert_eq!(s.args.last().unwrap(), "-Dspring-boot.run.jvmArguments=-Xmx512m -Dfoo=bar");
+        assert_eq!(
+            s.args.last().unwrap(),
+            "-Dspring-boot.run.jvmArguments=-Xmx512m -Dfoo=bar"
+        );
     }
 
     #[test]
@@ -305,12 +402,34 @@ mod tests {
     }
 
     #[test]
+    fn gradle_detection_uses_boot_run() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("build.gradle.kts"),
+            "org.springframework.boot",
+        )
+        .unwrap();
+        let (app, mut cfg) = app(dir.path(), SPRING_BOOT);
+        cfg.values.insert("jvmArgs".into(), json!("-Xmx512m"));
+        let spec = build(&app, &cfg, &profile(SPRING_BOOT), false).unwrap();
+        assert_eq!(spec.program, "gradle");
+        assert_eq!(spec.args[0], "bootRun");
+        assert_eq!(spec.env["JAVA_TOOL_OPTIONS"], "-Xmx512m");
+        std::fs::write(dir.path().join("gradlew.bat"), "").unwrap();
+        let w = build(&app, &cfg, &profile(SPRING_BOOT), true).unwrap();
+        assert_eq!(w.args[1], ".\\gradlew.bat");
+    }
+
+    #[test]
     fn tanstack_port_arg_and_npm_separator() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("bun.lock"), "").unwrap();
         let (app, mut a) = app(dir.path(), TANSTACK_START);
         let s = build(&app, &a, &profile(TANSTACK_START), false).unwrap();
-        assert_eq!((s.program.as_str(), s.args.join(" ")), ("bun", "run dev --port 3000".to_string()));
+        assert_eq!(
+            (s.program.as_str(), s.args.join(" ")),
+            ("bun", "run dev --port 3000".to_string())
+        );
 
         a.values.insert("pm".into(), json!("npm"));
         let s = build(&app, &a, &profile(TANSTACK_START), false).unwrap();
@@ -354,21 +473,36 @@ mod tests {
 
     #[test]
     fn splits_command_lines_with_quotes() {
-        assert_eq!(split_command(r#"python -m "my mod" 'a b' c\d"#), vec!["python", "-m", "my mod", "a b", r"c\d"]);
+        assert_eq!(
+            split_command(r#"python -m "my mod" 'a b' c\d"#),
+            vec!["python", "-m", "my mod", "a b", r"c\d"]
+        );
         assert_eq!(split_command("  x   y "), vec!["x", "y"]);
         assert_eq!(split_command(r#"x """#), vec!["x", ""]);
     }
 
     #[test]
-    fn custom_generic_command_runs_through_cmd_on_windows() {
+    fn custom_generic_command_runs_directly_on_windows() {
         let dir = tempfile::tempdir().unwrap();
-        let (app, c) = custom(dir.path(), &[("command", json!("uvicorn app:main --reload")), ("args", json!("--port 9000"))]);
+        let (app, c) = custom(
+            dir.path(),
+            &[
+                ("command", json!("uvicorn app:main --reload")),
+                ("args", json!("--port 9000")),
+            ],
+        );
         let p = profile(crate::profiles::CUSTOM);
         let s = build(&app, &c, &p, false).unwrap();
-        assert_eq!((s.program.as_str(), s.args.join(" ")), ("uvicorn", "app:main --reload --port 9000".to_string()));
+        assert_eq!(
+            (s.program.as_str(), s.args.join(" ")),
+            ("uvicorn", "app:main --reload --port 9000".to_string())
+        );
         assert_eq!(s.env["PYTHONUNBUFFERED"], "1");
         let w = build(&app, &c, &p, true).unwrap();
-        assert_eq!((w.program.as_str(), w.args[0].as_str(), w.args[1].as_str()), ("cmd", "/C", "uvicorn"));
+        assert_eq!(
+            (w.program.as_str(), w.args[0].as_str()),
+            ("uvicorn", "app:main")
+        );
     }
 
     #[test]
@@ -386,20 +520,34 @@ mod tests {
         std::fs::write(venv.join("pyvenv.cfg"), "").unwrap();
         let sub = root.path().join("worker");
         std::fs::create_dir(&sub).unwrap();
-        let (mut app, mut c) = custom(root.path(), &[("kind", json!("python-module")), ("command", json!("quantengine.worker"))]);
+        let (mut app, mut c) = custom(
+            root.path(),
+            &[
+                ("kind", json!("python-module")),
+                ("command", json!("quantengine.worker")),
+            ],
+        );
         c.folder = "worker".into();
         app.configs = vec![c.clone()];
         let p = profile(crate::profiles::CUSTOM);
 
         let u = build(&app, &c, &p, false).unwrap();
-        assert!(u.program.replace('\\', "/").ends_with(".venv/bin/python"), "{}", u.program);
+        assert!(
+            u.program.replace('\\', "/").ends_with(".venv/bin/python"),
+            "{}",
+            u.program
+        );
         assert_eq!(u.args, vec!["-u", "-m", "quantengine.worker"]);
         assert!(u.env["PATH"].starts_with(&format!("{}", venv.join("bin").display())));
         assert_eq!(u.env["VIRTUAL_ENV"], venv.to_string_lossy());
 
         // an absolute interpreter path is started directly, not through cmd (spaces in paths)
         let w = build(&app, &c, &p, true).unwrap();
-        assert!(w.program.ends_with("python.exe") && w.program != "cmd", "{}", w.program);
+        assert!(
+            w.program.ends_with("python.exe") && w.program != "cmd",
+            "{}",
+            w.program
+        );
         assert!(w.env["PATH"].contains("Scripts;"));
     }
 
@@ -407,24 +555,67 @@ mod tests {
     fn python_without_venv_and_package_script() {
         let dir = tempfile::tempdir().unwrap();
         let p = profile(crate::profiles::CUSTOM);
-        let (app, c) = custom(dir.path(), &[("kind", json!("python-script")), ("command", json!("main.py")), ("args", json!("--x 1"))]);
+        let (app, c) = custom(
+            dir.path(),
+            &[
+                ("kind", json!("python-script")),
+                ("command", json!("main.py")),
+                ("args", json!("--x 1")),
+            ],
+        );
         let s = build(&app, &c, &p, true).unwrap();
-        assert_eq!((s.program.as_str(), s.args.join(" ")), ("cmd", "/C python -u main.py --x 1".to_string()));
+        assert_eq!(
+            (s.program.as_str(), s.args.join(" ")),
+            ("python", "-u main.py --x 1".to_string())
+        );
 
         std::fs::write(dir.path().join("pnpm-lock.yaml"), "").unwrap();
-        let (app, c) = custom(dir.path(), &[("kind", json!("package-script")), ("command", json!("worker")), ("args", json!("--a"))]);
+        let (app, c) = custom(
+            dir.path(),
+            &[
+                ("kind", json!("package-script")),
+                ("command", json!("worker")),
+                ("args", json!("--a")),
+            ],
+        );
         let s = build(&app, &c, &p, false).unwrap();
-        assert_eq!((s.program.as_str(), s.args.join(" ")), ("pnpm", "run worker --a".to_string()));
-        let (app, c) = custom(dir.path(), &[("kind", json!("package-script")), ("command", json!("w")), ("pm", json!("npm")), ("args", json!("--a"))]);
-        assert_eq!(build(&app, &c, &p, false).unwrap().args.join(" "), "run w -- --a");
+        assert_eq!(
+            (s.program.as_str(), s.args.join(" ")),
+            ("pnpm", "run worker --a".to_string())
+        );
+        let (app, c) = custom(
+            dir.path(),
+            &[
+                ("kind", json!("package-script")),
+                ("command", json!("w")),
+                ("pm", json!("npm")),
+                ("args", json!("--a")),
+            ],
+        );
+        assert_eq!(
+            build(&app, &c, &p, false).unwrap().args.join(" "),
+            "run w -- --a"
+        );
     }
 
     #[test]
     fn invalid_ready_pattern_is_reported() {
         let dir = tempfile::tempdir().unwrap();
-        let (app, c) = custom(dir.path(), &[("command", json!("x")), ("ready", json!("("))]);
+        let (app, c) = custom(
+            dir.path(),
+            &[("command", json!("x")), ("ready", json!("("))],
+        );
         assert!(build(&app, &c, &profile(crate::profiles::CUSTOM), false).is_err());
-        let (app, c) = custom(dir.path(), &[("command", json!("x")), ("ready", json!("listening"))]);
-        assert_eq!(build(&app, &c, &profile(crate::profiles::CUSTOM), false).unwrap().ready_pattern.as_deref(), Some("listening"));
+        let (app, c) = custom(
+            dir.path(),
+            &[("command", json!("x")), ("ready", json!("listening"))],
+        );
+        assert_eq!(
+            build(&app, &c, &profile(crate::profiles::CUSTOM), false)
+                .unwrap()
+                .ready_pattern
+                .as_deref(),
+            Some("listening")
+        );
     }
 }

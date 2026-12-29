@@ -30,11 +30,17 @@ export default function Sidebar(p: Props) {
           const anyActive = g.configIds.some((id) => isActive(p.states[id]?.state));
           return (
             <div className="row group-row" key={g.id}>
-              <span className="row-name" title="Edit group" onClick={() => p.onEditGroup(g)}>
+              <button className="row-name select-row" title="Edit group" onClick={() => p.onEditGroup(g)}>
                 {g.name || "Untitled group"} <small>{g.configIds.length} configs</small>
-              </span>
-              {anyActive && <button title="Stop all in group" onClick={() => p.onStopGroup(g.id)}>■</button>}
-              <button title="Start group" className="go" onClick={() => p.onStartGroup(g.id)}>▶</button>
+              </button>
+              {anyActive && (
+                <button title="Stop all in group" onClick={() => p.onStopGroup(g.id)}>
+                  ■
+                </button>
+              )}
+              <button title="Start group" className="go" onClick={() => p.onStartGroup(g.id)}>
+                ▶
+              </button>
             </div>
           );
         })}
@@ -43,35 +49,77 @@ export default function Sidebar(p: Props) {
           const appState = combinedState(a.configs.map((c) => p.states[c.id]?.state));
           return (
             <div className="app-block" key={a.id}>
-              <div className="row app-row" onClick={() => p.onSelect(a.id, a.configs[0]?.id ?? null)}>
+              <div className="row app-row">
                 <span className={`dot ${appState}`} title={appState} />
-                <span className="row-name">
+                <button className="row-name select-row" onClick={() => p.onSelect(a.id, a.configs[0]?.id ?? null)}>
                   <strong>{a.name}</strong>
-                </span>
+                </button>
                 {a.configs.length > 1 && isActive(appState) && (
-                  <button title="Stop all configurations" onClick={(e) => { e.stopPropagation(); p.onStopApp(a.id); }}>■</button>
+                  <button
+                    title="Stop all configurations"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      p.onStopApp(a.id);
+                    }}
+                  >
+                    ■
+                  </button>
                 )}
                 {a.configs.length > 1 && (
-                  <button title="Run all configurations" className="go" onClick={(e) => { e.stopPropagation(); p.onStartApp(a.id); }}>▶▶</button>
+                  <button
+                    title="Run all configurations"
+                    className="go"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      p.onStartApp(a.id);
+                    }}
+                  >
+                    ▶▶
+                  </button>
                 )}
               </div>
               {a.configs.map((c) => {
                 const st = p.states[c.id]?.state ?? "stopped";
                 return (
-                  <div
-                    key={c.id}
-                    className={`row config-row ${c.id === p.selectedConfigId ? "selected" : ""}`}
-                    onClick={() => p.onSelect(a.id, c.id)}
-                  >
+                  <div key={c.id} className={`row config-row ${c.id === p.selectedConfigId ? "selected" : ""}`}>
                     <span className={`dot ${st}`} title={st} />
-                    <span className="row-name">
-                      {c.name} <small>{profileName(c.profileId)}{c.folder ? ` · ${c.folder}` : ""}</small>
-                      {p.compose[c.id] && <span className="badge" title={`Uses ${p.compose[c.id]}`}>docker</span>}
-                    </span>
+                    <button
+                      className="row-name select-row"
+                      aria-current={c.id === p.selectedConfigId}
+                      onClick={() => p.onSelect(a.id, c.id)}
+                    >
+                      {c.name}{" "}
+                      <small>
+                        {profileName(c.profileId)}
+                        {c.folder ? ` · ${c.folder}` : ""}
+                      </small>
+                      {p.compose[c.id] && (
+                        <span className="badge" title={`Uses ${p.compose[c.id]}`}>
+                          docker
+                        </span>
+                      )}
+                    </button>
                     {isActive(st) ? (
-                      <button title="Stop" onClick={(e) => { e.stopPropagation(); p.onStopConfig(c.id); }}>■</button>
+                      <button
+                        title="Stop"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          p.onStopConfig(c.id);
+                        }}
+                      >
+                        ■
+                      </button>
                     ) : (
-                      <button title="Run" className="go" onClick={(e) => { e.stopPropagation(); p.onStartConfig(c.id); }}>▶</button>
+                      <button
+                        title="Run"
+                        className="go"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          p.onStartConfig(c.id);
+                        }}
+                      >
+                        ▶
+                      </button>
                     )}
                   </div>
                 );
@@ -81,8 +129,12 @@ export default function Sidebar(p: Props) {
         })}
       </div>
       <div className="sidebar-actions">
-        <button className="primary" onClick={p.onAdd}>+ Add app</button>
-        <button onClick={p.onNewGroup} disabled={configCount < 2}>+ Group</button>
+        <button className="primary" onClick={p.onAdd}>
+          + Add app
+        </button>
+        <button onClick={p.onNewGroup} disabled={configCount < 2}>
+          + Group
+        </button>
       </div>
     </aside>
   );

@@ -13,6 +13,9 @@ export function useGit(appId: string) {
   const [busy, setBusy] = useState(false);
   const seq = useRef(0);
 
+  const invalidate = useCallback(() => {
+    ++seq.current;
+  }, []);
   const refresh = useCallback(
     async (fetch: boolean) => {
       const mine = ++seq.current;
@@ -21,7 +24,9 @@ export function useGit(appId: string) {
           setBusy(true);
           // Quick local read first so the branch shows while the fetch runs.
           const local = await api.gitStatus(appId, false);
-          if (mine === seq.current) setInfo(local);
+          if (mine !== seq.current) return;
+          setInfo(local);
+          if (local.state !== "ok") return;
         }
         const full = await api.gitStatus(appId, fetch);
         if (mine === seq.current) setInfo(full);
@@ -37,15 +42,17 @@ export function useGit(appId: string) {
   useEffect(() => {
     setInfo(null);
     void refresh(true);
-    const t = setInterval(() => void refresh(true), POLL_MS);
+    const t = setInterval(() => {
+      if (!document.hidden) void refresh(true);
+    }, POLL_MS);
     const onFocus = () => void refresh(false);
     window.addEventListener("focus", onFocus);
     return () => {
-      seq.current++;
+      invalidate();
       clearInterval(t);
       window.removeEventListener("focus", onFocus);
     };
-  }, [refresh]);
+  }, [refresh, invalidate]);
 
   return { info, busy, refresh: () => refresh(true) };
 }

@@ -15,26 +15,40 @@ use std::path::Path;
 // ---------- declared ports ----------
 
 /// Port a launch will use, with where it was found.
-pub fn declared(env: &std::collections::BTreeMap<String, String>, args: &[String], dir: &Path) -> Option<(u16, String)> {
+pub fn declared(
+    env: &std::collections::BTreeMap<String, String>,
+    args: &[String],
+    dir: &Path,
+) -> Option<(u16, String)> {
     let joined = args.join(" ");
-    static_re(&ARG_RE, r"(?:^|\s)(?:--port|-p)(?:=|\s+)(\d{2,5})\b|server\.port=(\d{2,5})\b")
-        .captures(&joined)
-        .and_then(|c| c.get(1).or_else(|| c.get(2)))
-        .and_then(|m| m.as_str().parse().ok())
-        .map(|p| (p, "launch argument".to_string()))
-        .or_else(|| {
-            ["SERVER_PORT", "PORT"].iter().find_map(|k| {
-                env.get(*k).and_then(|v| v.trim().parse().ok()).map(|p| (p, format!("{k} env")))
+    static_re(
+        &ARG_RE,
+        r"(?:^|\s)(?:--port|-p)(?:=|\s+)(\d{2,5})\b|server\.port=(\d{2,5})\b",
+    )
+    .captures(&joined)
+    .and_then(|c| c.get(1).or_else(|| c.get(2)))
+    .and_then(|m| m.as_str().parse().ok())
+    .map(|p| (p, "launch argument".to_string()))
+    .or_else(|| {
+        ["SERVER_PORT", "PORT"].iter().find_map(|k| {
+            env.get(*k)
+                .and_then(|v| v.trim().parse().ok())
+                .map(|p| (p, format!("{k} env")))
+        })
+    })
+    .or_else(|| {
+        let profiles: Vec<String> = env
+            .get("SPRING_PROFILES_ACTIVE")
+            .map(|p| {
+                p.split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect()
             })
-        })
-        .or_else(|| {
-            let profiles: Vec<String> = env
-                .get("SPRING_PROFILES_ACTIVE")
-                .map(|p| p.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect())
-                .unwrap_or_default();
-            spring_port(dir, &profiles)
-        })
-        .or_else(|| vite_port(dir))
+            .unwrap_or_default();
+        spring_port(dir, &profiles)
+    })
+    .or_else(|| vite_port(dir))
 }
 
 static ARG_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
@@ -45,13 +59,23 @@ fn static_re(cell: &'static std::sync::OnceLock<Regex>, pat: &str) -> &'static R
 /// `server.port` from `application-<profile>.*` (last active profile first), then `application.*`.
 pub fn spring_port(dir: &Path, profiles: &[String]) -> Option<(u16, String)> {
     let res = dir.join("src/main/resources");
-    let mut names: Vec<String> = profiles.iter().rev().map(|p| format!("application-{p}")).collect();
+    let mut names: Vec<String> = profiles
+        .iter()
+        .rev()
+        .map(|p| format!("application-{p}"))
+        .collect();
     names.push("application".into());
     for stem in names {
         for ext in ["yml", "yaml", "properties"] {
             let file = format!("{stem}.{ext}");
-            let Ok(text) = std::fs::read_to_string(res.join(&file)) else { continue };
-            let found = if ext == "properties" { properties_port(&text) } else { yaml_port(&text) };
+            let Ok(text) = std::fs::read_to_string(res.join(&file)) else {
+                continue;
+            };
+            let found = if ext == "properties" {
+                properties_port(&text)
+            } else {
+                yaml_port(&text)
+            };
             if let Some(p) = found {
                 return Some((p, file));
             }
@@ -64,7 +88,10 @@ pub fn spring_port(dir: &Path, profiles: &[String]) -> Option<(u16, String)> {
 fn first_number(v: &str) -> Option<u16> {
     let v = v.split('#').next().unwrap_or("");
     let start = v.find(|c: char| c.is_ascii_digit())?;
-    let digits: String = v[start..].chars().take_while(|c| c.is_ascii_digit()).collect();
+    let digits: String = v[start..]
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
     digits.parse().ok().filter(|p| *p > 0)
 }
 
@@ -126,7 +153,9 @@ pub fn vite_port(dir: &Path) -> Option<(u16, String)> {
 
 /// Host ports published by a compose file: `(service, port)`.
 pub fn compose_ports(file: &Path) -> Vec<(String, u16)> {
-    let Ok(text) = std::fs::read_to_string(file) else { return vec![] };
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return vec![];
+    };
     parse_compose(&text)
 }
 
@@ -157,7 +186,10 @@ fn parse_compose(text: &str) -> Vec<(String, u16)> {
         if let Some(pi) = ports_indent {
             if indent > pi || (indent == pi && t.starts_with('-')) {
                 let Some(svc) = &service else { continue };
-                if let Some(rest) = t.strip_prefix("- published:").or_else(|| t.strip_prefix("published:")) {
+                if let Some(rest) = t
+                    .strip_prefix("- published:")
+                    .or_else(|| t.strip_prefix("published:"))
+                {
                     if let Some(p) = first_number(rest) {
                         out.push((svc.clone(), p));
                     }
@@ -221,11 +253,17 @@ pub fn parse_netstat(text: &str) -> Vec<Listener> {
     text.lines()
         .filter_map(|l| {
             let f: Vec<&str> = l.split_whitespace().collect();
-            if f.len() < 5 || !f[0].eq_ignore_ascii_case("TCP") || !f[3].eq_ignore_ascii_case("LISTENING") {
+            if f.len() < 5
+                || !f[0].eq_ignore_ascii_case("TCP")
+                || !f[3].eq_ignore_ascii_case("LISTENING")
+            {
                 return None;
             }
             let port = f[1].rsplit(':').next()?.parse().ok()?;
-            Some(Listener { port, pid: f[4].parse().ok()? })
+            Some(Listener {
+                port,
+                pid: f[4].parse().ok()?,
+            })
         })
         .collect()
 }
@@ -241,7 +279,29 @@ pub fn listeners() -> Vec<Listener> {
         .unwrap_or_default()
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn listeners() -> Vec<Listener> {
+    let Ok(out) = std::process::Command::new("/usr/sbin/lsof")
+        .args(["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"])
+        .output()
+    else {
+        return vec![];
+    };
+    let mut pid = None;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            if let Some(p) = line.strip_prefix('p') {
+                pid = p.parse().ok();
+                return None;
+            }
+            let port = line.strip_prefix('n')?.rsplit_once(':')?.1.parse().ok()?;
+            Some(Listener { pid: pid?, port })
+        })
+        .collect()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn listeners() -> Vec<Listener> {
     vec![]
 }
@@ -261,10 +321,17 @@ pub fn processes() -> HashMap<u32, Proc> {
         e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
         let mut ok = Process32FirstW(snap, &mut e);
         while ok != 0 {
-            let len = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
+            let len = e
+                .szExeFile
+                .iter()
+                .position(|c| *c == 0)
+                .unwrap_or(e.szExeFile.len());
             out.insert(
                 e.th32ProcessID,
-                Proc { parent: e.th32ParentProcessID, name: String::from_utf16_lossy(&e.szExeFile[..len]) },
+                Proc {
+                    parent: e.th32ParentProcessID,
+                    name: String::from_utf16_lossy(&e.szExeFile[..len]),
+                },
             );
             ok = Process32NextW(snap, &mut e);
         }
@@ -273,7 +340,27 @@ pub fn processes() -> HashMap<u32, Proc> {
     out
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn processes() -> HashMap<u32, Proc> {
+    let Ok(out) = std::process::Command::new("/bin/ps")
+        .args(["-axo", "pid=,ppid=,comm="])
+        .output()
+    else {
+        return HashMap::new();
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let pid = parts.next()?.parse().ok()?;
+            let parent = parts.next()?.parse().ok()?;
+            let path = parts.collect::<Vec<_>>().join(" ");
+            let name = Path::new(&path).file_name()?.to_string_lossy().into_owned();
+            Some((pid, Proc { parent, name }))
+        })
+        .collect()
+}
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn processes() -> HashMap<u32, Proc> {
     HashMap::new()
 }
@@ -302,6 +389,7 @@ pub enum Kind {
     Docker,
 }
 
+#[derive(Clone)]
 pub struct Input {
     pub id: String,
     pub app: String,
@@ -349,7 +437,12 @@ pub fn analyze(inputs: Vec<Input>, listeners: &[Listener], procs: &HashMap<u32, 
             let mut conflicts = Vec::new();
             let mut actual: BTreeSet<u16> = BTreeSet::new();
             if let Some(root) = i.pid.filter(|_| i.kind == Kind::App) {
-                actual.extend(listeners.iter().filter(|l| in_tree(procs, root, l.pid)).map(|l| l.port));
+                actual.extend(
+                    listeners
+                        .iter()
+                        .filter(|l| in_tree(procs, root, l.pid))
+                        .map(|l| l.port),
+                );
             }
             if let Some(port) = i.port {
                 let same: Vec<String> = inputs
@@ -363,7 +456,7 @@ pub fn analyze(inputs: Vec<Input>, listeners: &[Listener], procs: &HashMap<u32, 
                 let holders = listeners.iter().filter(|l| l.port == port);
                 match i.kind {
                     Kind::Docker => {
-                        if holders.clone().next().is_some() {
+                        if i.running && holders.clone().next().is_some() {
                             actual.insert(port);
                         }
                     }
@@ -374,13 +467,22 @@ pub fn analyze(inputs: Vec<Input>, listeners: &[Listener], procs: &HashMap<u32, 
                             None => !i.running,
                         });
                         if let Some(l) = foreign.clone().next() {
-                            let process = procs.get(&l.pid).map(|p| p.name.clone()).unwrap_or_else(|| "unknown".into());
-                            conflicts.push(Conflict::InUse { pid: l.pid, process });
+                            let process = procs
+                                .get(&l.pid)
+                                .map(|p| p.name.clone())
+                                .unwrap_or_else(|| "unknown".into());
+                            conflicts.push(Conflict::InUse {
+                                pid: l.pid,
+                                process,
+                            });
                         }
                     }
                 }
-                if i.kind == Kind::App && i.running && !actual.is_empty() && !actual.contains(&port) {
-                    conflicts.push(Conflict::Different { actual: actual.iter().copied().collect() });
+                if i.kind == Kind::App && i.running && !actual.is_empty() && !actual.contains(&port)
+                {
+                    conflicts.push(Conflict::Different {
+                        actual: actual.iter().copied().collect(),
+                    });
                 }
             }
             Row {
@@ -404,18 +506,48 @@ mod tests {
     use std::collections::BTreeMap;
 
     fn input(id: &str, port: Option<u16>, running: bool, pid: Option<u32>) -> Input {
-        Input { id: id.into(), app: "app".into(), name: id.into(), kind: Kind::App, port, source: None, running, pid }
+        Input {
+            id: id.into(),
+            app: "app".into(),
+            name: id.into(),
+            kind: Kind::App,
+            port,
+            source: None,
+            running,
+            pid,
+        }
     }
 
     fn procs() -> HashMap<u32, Proc> {
-        let p = |parent, name: &str| Proc { parent, name: name.into() };
-        HashMap::from([(10, p(1, "cmd.exe")), (11, p(10, "java.exe")), (20, p(1, "postgres.exe")), (30, p(1, "cmd.exe")), (31, p(30, "node.exe"))])
+        let p = |parent, name: &str| Proc {
+            parent,
+            name: name.into(),
+        };
+        HashMap::from([
+            (10, p(1, "cmd.exe")),
+            (11, p(10, "java.exe")),
+            (20, p(1, "postgres.exe")),
+            (30, p(1, "cmd.exe")),
+            (31, p(30, "node.exe")),
+        ])
     }
 
     #[test]
     fn parses_netstat() {
         let text = "  Proto  Local Address          Foreign Address        State           PID\n  TCP    0.0.0.0:8080           0.0.0.0:0              LISTENING       11\n  TCP    [::]:5173              [::]:0                 LISTENING       31\n  TCP    127.0.0.1:50000        127.0.0.1:8080         ESTABLISHED     99\n";
-        assert_eq!(parse_netstat(text), vec![Listener { port: 8080, pid: 11 }, Listener { port: 5173, pid: 31 }]);
+        assert_eq!(
+            parse_netstat(text),
+            vec![
+                Listener {
+                    port: 8080,
+                    pid: 11
+                },
+                Listener {
+                    port: 5173,
+                    pid: 31
+                }
+            ]
+        );
     }
 
     #[test]
@@ -423,21 +555,60 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let none = BTreeMap::new();
         let args = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
-        assert_eq!(declared(&none, &args("run dev -- --port 3001"), dir.path()).unwrap().0, 3001);
-        assert_eq!(declared(&none, &args("uvicorn x:app --port=8000"), dir.path()).unwrap().0, 8000);
-        assert_eq!(declared(&none, &args("-Dspring-boot.run.jvmArguments=-Dserver.port=9001"), dir.path()).unwrap().0, 9001);
+        assert_eq!(
+            declared(&none, &args("run dev -- --port 3001"), dir.path())
+                .unwrap()
+                .0,
+            3001
+        );
+        assert_eq!(
+            declared(&none, &args("uvicorn x:app --port=8000"), dir.path())
+                .unwrap()
+                .0,
+            8000
+        );
+        assert_eq!(
+            declared(
+                &none,
+                &args("-Dspring-boot.run.jvmArguments=-Dserver.port=9001"),
+                dir.path()
+            )
+            .unwrap()
+            .0,
+            9001
+        );
         let env = BTreeMap::from([("SERVER_PORT".to_string(), "8085".to_string())]);
-        assert_eq!(declared(&env, &[], dir.path()), Some((8085, "SERVER_PORT env".into())));
+        assert_eq!(
+            declared(&env, &[], dir.path()),
+            Some((8085, "SERVER_PORT env".into()))
+        );
         let res = dir.path().join("src/main/resources");
         std::fs::create_dir_all(&res).unwrap();
         std::fs::write(res.join("application.yml"), "server:\n  port: 8081\n").unwrap();
-        std::fs::write(res.join("application-dev.properties"), "server.port=${PORT:8090}\n").unwrap();
-        assert_eq!(declared(&none, &[], dir.path()), Some((8081, "application.yml".into())));
+        std::fs::write(
+            res.join("application-dev.properties"),
+            "server.port=${PORT:8090}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            declared(&none, &[], dir.path()),
+            Some((8081, "application.yml".into()))
+        );
         let dev = BTreeMap::from([("SPRING_PROFILES_ACTIVE".to_string(), "dev".to_string())]);
-        assert_eq!(declared(&dev, &[], dir.path()), Some((8090, "application-dev.properties".into())));
-        std::fs::write(dir.path().join("vite.config.ts"), "export default { server: { port: 4000 } }").unwrap();
+        assert_eq!(
+            declared(&dev, &[], dir.path()),
+            Some((8090, "application-dev.properties".into()))
+        );
+        std::fs::write(
+            dir.path().join("vite.config.ts"),
+            "export default { server: { port: 4000 } }",
+        )
+        .unwrap();
         std::fs::remove_dir_all(dir.path().join("src")).unwrap();
-        assert_eq!(declared(&none, &[], dir.path()), Some((4000, "vite.config.ts".into())));
+        assert_eq!(
+            declared(&none, &[], dir.path()),
+            Some((4000, "vite.config.ts".into()))
+        );
     }
 
     #[test]
@@ -445,37 +616,91 @@ mod tests {
         let text = "name: x\nservices:\n  db:\n    image: postgres\n    ports:\n      - \"5432:5432\"\n      - 127.0.0.1:5433:5432/tcp\n      - \"5434\"\n  cache:\n    image: redis\n    ports:\n      - '${REDIS_PORT:-6379}:6379'\n      - target: 80\n        published: 8088\n  other:\n    image: x\nvolumes:\n  v: {}\n";
         assert_eq!(
             parse_compose(text),
-            vec![("db".into(), 5432), ("db".into(), 5433), ("cache".into(), 6379), ("cache".into(), 8088)]
+            vec![
+                ("db".into(), 5432),
+                ("db".into(), 5433),
+                ("cache".into(), 6379),
+                ("cache".into(), 8088)
+            ]
         );
     }
 
     #[test]
     fn flags_duplicates_even_when_stopped() {
-        let rows = analyze(vec![input("a", Some(8080), false, None), input("b", Some(8080), false, None), input("c", Some(9000), false, None)], &[], &procs());
-        assert!(matches!(rows[0].conflicts[..], [Conflict::Duplicate { .. }]));
-        assert!(matches!(rows[1].conflicts[..], [Conflict::Duplicate { .. }]));
+        let rows = analyze(
+            vec![
+                input("a", Some(8080), false, None),
+                input("b", Some(8080), false, None),
+                input("c", Some(9000), false, None),
+            ],
+            &[],
+            &procs(),
+        );
+        assert!(matches!(
+            rows[0].conflicts[..],
+            [Conflict::Duplicate { .. }]
+        ));
+        assert!(matches!(
+            rows[1].conflicts[..],
+            [Conflict::Duplicate { .. }]
+        ));
         assert!(rows[2].conflicts.is_empty());
     }
 
     #[test]
     fn flags_external_holder_and_ignores_own_tree() {
-        let ls = [Listener { port: 5432, pid: 20 }, Listener { port: 8080, pid: 11 }];
-        let rows = analyze(vec![input("db", Some(5432), false, None), input("api", Some(8080), true, Some(10))], &ls, &procs());
-        assert_eq!(rows[0].conflicts, vec![Conflict::InUse { pid: 20, process: "postgres.exe".into() }]);
+        let ls = [
+            Listener {
+                port: 5432,
+                pid: 20,
+            },
+            Listener {
+                port: 8080,
+                pid: 11,
+            },
+        ];
+        let rows = analyze(
+            vec![
+                input("db", Some(5432), false, None),
+                input("api", Some(8080), true, Some(10)),
+            ],
+            &ls,
+            &procs(),
+        );
+        assert_eq!(
+            rows[0].conflicts,
+            vec![Conflict::InUse {
+                pid: 20,
+                process: "postgres.exe".into()
+            }]
+        );
         assert!(rows[1].conflicts.is_empty());
         assert_eq!(rows[1].actual, vec![8080]);
     }
 
     #[test]
     fn flags_running_on_another_port() {
-        let ls = [Listener { port: 3002, pid: 31 }];
-        let rows = analyze(vec![input("web", Some(3000), true, Some(30))], &ls, &procs());
-        assert_eq!(rows[0].conflicts, vec![Conflict::Different { actual: vec![3002] }]);
+        let ls = [Listener {
+            port: 3002,
+            pid: 31,
+        }];
+        let rows = analyze(
+            vec![input("web", Some(3000), true, Some(30))],
+            &ls,
+            &procs(),
+        );
+        assert_eq!(
+            rows[0].conflicts,
+            vec![Conflict::Different { actual: vec![3002] }]
+        );
     }
 
     #[test]
     fn host_mode_does_not_guess_ownership() {
-        let ls = [Listener { port: 8080, pid: 11 }];
+        let ls = [Listener {
+            port: 8080,
+            pid: 11,
+        }];
         let rows = analyze(vec![input("api", Some(8080), true, None)], &ls, &procs());
         assert!(rows[0].conflicts.is_empty());
     }

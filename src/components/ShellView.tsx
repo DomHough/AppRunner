@@ -3,15 +3,24 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
-import { limitSelectionToText, termTheme } from "../terminals";
+import { scrollbackFor } from "../consoleFeed";
+import { disposeTerminal, limitSelectionToText, termTheme } from "../terminals";
 import "@xterm/xterm/css/xterm.css";
 
 /**
  * A one-off interactive terminal in the app folder (or the selected configuration's
- * folder). Lives only while this view is mounted: leaving the tab or app, or
- * pressing Close, kills the shell. Never saved or restored.
+ * folder). Switching tabs keeps it alive. Closing it or leaving the app
+ * unmounts the view and ends the session.
  */
-export default function ShellView({ appId, configId, onClose }: { appId: string; configId: string | null; onClose: () => void }) {
+export default function ShellView({
+  appId,
+  configId,
+  onClose,
+}: {
+  appId: string;
+  configId: string | null;
+  onClose: () => void;
+}) {
   const host = useRef<HTMLDivElement>(null);
   const [exited, setExited] = useState(false);
   const [error, setError] = useState("");
@@ -20,7 +29,7 @@ export default function ShellView({ appId, configId, onClose }: { appId: string;
     const term = new Terminal({
       theme: { ...termTheme, cursor: "#bcbec4" },
       cursorBlink: true,
-      scrollback: 5000,
+      scrollback: scrollbackFor(80),
       fontFamily: "'Cascadia Mono', Consolas, 'Courier New', monospace",
       fontSize: 13,
     });
@@ -34,6 +43,8 @@ export default function ShellView({ appId, configId, onClose }: { appId: string;
 
     const doFit = () => {
       try {
+        const limit = scrollbackFor(fit.proposeDimensions()?.cols ?? term.cols);
+        if (term.options.scrollback !== limit) term.options.scrollback = limit;
         fit.fit();
         if (sid) void api.resizeShell(sid, term.rows, term.cols);
       } catch {
@@ -88,7 +99,7 @@ export default function ShellView({ appId, configId, onClose }: { appId: string;
       ro.disconnect();
       unlisten.forEach((u) => u());
       if (sid) void api.closeShell(sid);
-      term.dispose();
+      disposeTerminal(term);
     };
   }, [appId, configId]);
 

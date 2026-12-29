@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type LaunchConfig } from "../api";
 
 interface Props {
@@ -20,7 +20,18 @@ export default function ProfilePicker({ config, onChange, compact }: Props) {
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    api.configOptions(config.id).then((o) => setOptions(o[KEY] ?? [])).catch(() => setOptions([]));
+    if (!open) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      api
+        .configOptions(config.id, config.folder)
+        .then((o) => live && setOptions(o[KEY] ?? []))
+        .catch(() => live && setOptions([]));
+    }, 120);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
   }, [config.id, config.folder, open]);
 
   useEffect(() => {
@@ -34,11 +45,13 @@ export default function ProfilePicker({ config, onChange, compact }: Props) {
 
   const chosen = Array.isArray(config.values[KEY]) ? (config.values[KEY] as string[]) : [];
   const presets = Array.isArray(config.values[PRESETS]) ? (config.values[PRESETS] as string[][]) : [];
-  const all = useMemo(() => [...options, ...chosen.filter((c) => !options.includes(c))], [options, chosen]);
+  const all = [...options, ...chosen.filter((c) => !options.includes(c))];
   const shown = all.filter((o) => o.toLowerCase().includes(q.trim().toLowerCase()));
 
-  const setValues = (patch: Record<string, unknown>) => onChange({ ...config, values: { ...config.values, ...patch } });
-  const toggle = (o: string) => setValues({ [KEY]: chosen.includes(o) ? chosen.filter((x) => x !== o) : [...chosen, o] });
+  const setValues = (patch: Record<string, unknown>) =>
+    onChange({ ...config, values: { ...config.values, ...patch } });
+  const toggle = (o: string) =>
+    setValues({ [KEY]: chosen.includes(o) ? chosen.filter((x) => x !== o) : [...chosen, o] });
   const label = chosen.length ? chosen.join(", ") : "default";
   const canSave = chosen.length > 0 && !presets.some((p) => same(p, chosen));
 
@@ -61,10 +74,16 @@ export default function ProfilePicker({ config, onChange, compact }: Props) {
             }}
           />
           <div className="pp-list">
-            {all.length === 0 && <small className="muted">No application-*.yml / .properties profiles found</small>}
+            {all.length === 0 && (
+              <small className="muted">No application-*.yml / .properties profiles found</small>
+            )}
             {all.length > 0 && shown.length === 0 && <small className="muted">No match</small>}
             {shown.map((o) => (
-              <label key={o} className="pp-item" title={options.includes(o) ? undefined : `No application-${o} file found`}>
+              <label
+                key={o}
+                className="pp-item"
+                title={options.includes(o) ? undefined : `No application-${o} file found`}
+              >
                 <input type="checkbox" checked={chosen.includes(o)} onChange={() => toggle(o)} />
                 <span>{o}</span>
               </label>
@@ -74,15 +93,27 @@ export default function ProfilePicker({ config, onChange, compact }: Props) {
             <div className="pp-presets">
               {presets.map((p) => (
                 <span key={p.join(",")} className={`chip ${same(p, chosen) ? "on" : ""}`}>
-                  <button className="link" onClick={() => setValues({ [KEY]: p })}>{p.join(" + ")}</button>
-                  <button className="link" title="Remove preset" onClick={() => setValues({ [PRESETS]: presets.filter((x) => x !== p) })}>×</button>
+                  <button className="link" onClick={() => setValues({ [KEY]: p })}>
+                    {p.join(" + ")}
+                  </button>
+                  <button
+                    className="link"
+                    title="Remove preset"
+                    onClick={() => setValues({ [PRESETS]: presets.filter((x) => x !== p) })}
+                  >
+                    ×
+                  </button>
                 </span>
               ))}
             </div>
           )}
           <div className="pp-foot">
-            <button disabled={!chosen.length} onClick={() => setValues({ [KEY]: [] })}>Clear</button>
-            <button disabled={!canSave} onClick={() => setValues({ [PRESETS]: [...presets, chosen] })}>Save as preset</button>
+            <button disabled={!chosen.length} onClick={() => setValues({ [KEY]: [] })}>
+              Clear
+            </button>
+            <button disabled={!canSave} onClick={() => setValues({ [PRESETS]: [...presets, chosen] })}>
+              Save as preset
+            </button>
           </div>
         </div>
       )}

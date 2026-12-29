@@ -1,3 +1,4 @@
+import Modal from "./Modal";
 import { useState } from "react";
 import type { App, Group } from "../api";
 
@@ -12,7 +13,9 @@ interface Props {
 
 export default function GroupDialog({ group, apps, isNew, onCancel, onSave, onDelete }: Props) {
   const [g, setG] = useState(group);
-  const configs = apps.flatMap((a) => a.configs.map((c) => ({ id: c.id, label: apps.length > 1 ? `${a.name} / ${c.name}` : c.name })));
+  const configs = apps.flatMap((a) =>
+    a.configs.map((c) => ({ id: c.id, label: apps.length > 1 ? `${a.name} / ${c.name}` : c.name })),
+  );
   const label = (id: string) => configs.find((c) => c.id === id)?.label ?? id;
   const toggle = (id: string) =>
     setG((cur) => ({
@@ -31,30 +34,40 @@ export default function GroupDialog({ group, apps, isNew, onCancel, onSave, onDe
   const valid = g.name.trim() !== "" && g.configIds.length > 0;
 
   return (
-    <div className="modal-backdrop" onClick={onCancel}>
+    <Modal label="Launch group" onClose={onCancel}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <h2>{isNew ? "New group" : "Edit group"}</h2>
         <label className="field">
           <span>Name</span>
-          <input autoFocus value={g.name} onChange={(e) => setG({ ...g, name: e.target.value })} placeholder="API + frontend" />
+          <input
+            value={g.name}
+            onChange={(e) => setG({ ...g, name: e.target.value })}
+            placeholder="API + frontend"
+          />
         </label>
         <div className="field">
           <span>Launch configurations, started in this order</span>
           <div className="checklist">
             {g.configIds.map((id) => (
               <div className="check-row" key={id}>
-                <input type="checkbox" checked onChange={() => toggle(id)} />
+                <input type="checkbox" aria-label={label(id)} checked onChange={() => toggle(id)} />
                 <span className="grow">{label(id)}</span>
-                <button onClick={() => move(id, -1)}>↑</button>
-                <button onClick={() => move(id, 1)}>↓</button>
+                <button aria-label={"Move up " + label(id)} onClick={() => move(id, -1)}>
+                  ↑
+                </button>
+                <button aria-label={"Move down " + label(id)} onClick={() => move(id, 1)}>
+                  ↓
+                </button>
               </div>
             ))}
-            {configs.filter((c) => !g.configIds.includes(c.id)).map((a) => (
-              <div className="check-row" key={a.id}>
-                <input type="checkbox" checked={false} onChange={() => toggle(a.id)} />
-                <span className="grow muted">{a.label}</span>
-              </div>
-            ))}
+            {configs
+              .filter((c) => !g.configIds.includes(c.id))
+              .map((a) => (
+                <div className="check-row" key={a.id}>
+                  <input type="checkbox" aria-label={a.label} checked={false} onChange={() => toggle(a.id)} />
+                  <span className="grow muted">{a.label}</span>
+                </div>
+              ))}
           </div>
         </div>
         <label className="check-row">
@@ -66,12 +79,18 @@ export default function GroupDialog({ group, apps, isNew, onCancel, onSave, onDe
           <span>Wait for each configuration to be ready before starting the next</span>
         </label>
         <div className="modal-actions">
-          {!isNew && <button className="danger" onClick={() => onDelete(g.id)}>Delete</button>}
+          {!isNew && (
+            <button className="danger" onClick={() => onDelete(g.id)}>
+              Delete
+            </button>
+          )}
           <span className="grow" />
           <button onClick={onCancel}>Cancel</button>
-          <button className="primary" disabled={!valid} onClick={() => onSave({ ...g, name: g.name.trim() })}>Save</button>
+          <button className="primary" disabled={!valid} onClick={() => onSave({ ...g, name: g.name.trim() })}>
+            Save
+          </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

@@ -1,7 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import ProfilePicker from "./ProfilePicker";
 import CommandPreview from "./CommandPreview";
-import { api, type App, type Field, type LaunchConfig, type Profile, type RunState, type StateEvent, type Target } from "../api";
+import {
+  api,
+  type App,
+  type Field,
+  type LaunchConfig,
+  type Profile,
+  type RunState,
+  type StateEvent,
+  type Target,
+} from "../api";
 
 interface Props {
   app: App;
@@ -20,13 +29,38 @@ const basename = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 const targetMode = (t?: Target) => (t && "arg" in t ? "arg" : "env");
 const targetText = (t?: Target) => (!t ? "" : "arg" in t ? t.arg : t.env);
 
-export default function Settings({ app, config, apps, profile, running, states, onApp, onChange, onRemoveConfig, onRemoveApp }: Props) {
+export default function Settings({
+  app,
+  config,
+  apps,
+  profile,
+  running,
+  states,
+  onApp,
+  onChange,
+  onRemoveConfig,
+  onRemoveApp,
+}: Props) {
   const [options, setOptions] = useState<Record<string, string[]>>({});
   useEffect(() => {
-    api.configOptions(config.id).then(setOptions).catch(() => setOptions({}));
+    let live = true;
+    const timer = setTimeout(() => {
+      api
+        .configOptions(config.id, config.folder)
+        .then((values) => live && setOptions(values))
+        .catch(() => live && setOptions({}));
+    }, 120);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
   }, [config.id, config.folder]);
 
-  const set = (key: string, value: unknown) => onChange({ ...config, values: { ...config.values, [key]: value } });
+  const set = (key: string, value: unknown) => {
+    const values = { ...config.values, [key]: value };
+    if (key === "kind" && value === "command") delete values.args;
+    onChange({ ...config, values });
+  };
   const val = (f: Field) => config.values[f.key] ?? f.default;
 
   return (
@@ -42,7 +76,11 @@ export default function Settings({ app, config, apps, profile, running, states, 
         <code className="path">{app.path}</code>
       </div>
       <label className="check-row">
-        <input type="checkbox" checked={app.waitForReady} onChange={(e) => onApp({ waitForReady: e.target.checked })} />
+        <input
+          type="checkbox"
+          checked={app.waitForReady}
+          onChange={(e) => onApp({ waitForReady: e.target.checked })}
+        />
         <span>“Run all” waits for each configuration to be ready before starting the next</span>
       </label>
 
@@ -80,11 +118,17 @@ export default function Settings({ app, config, apps, profile, running, states, 
 
       <CommandPreview app={app} config={config} />
 
-      <EnvEditor env={config.extraEnv} onChange={(extraEnv) => onChange({ ...config, extraEnv })} />
+      <EnvEditor id={config.id} env={config.extraEnv} onChange={(extraEnv) => onChange({ ...config, extraEnv })} />
 
       <div className="danger-zone">
-        {app.configs.length > 1 && <button className="danger" onClick={onRemoveConfig}>Remove this configuration</button>}
-        <button className="danger" onClick={onRemoveApp}>Remove app from launcher</button>
+        {app.configs.length > 1 && (
+          <button className="danger" onClick={onRemoveConfig}>
+            Remove this configuration
+          </button>
+        )}
+        <button className="danger" onClick={onRemoveApp}>
+          Remove app from launcher
+        </button>
         <small>Your project files are not touched.</small>
       </div>
     </div>
@@ -104,7 +148,18 @@ interface FieldProps {
   onTarget: (t: Target) => void;
 }
 
-function FieldEditor({ field: f, config, apps, states, running, value, options, onValue, onConfig, onTarget }: FieldProps) {
+function FieldEditor({
+  field: f,
+  config,
+  apps,
+  states,
+  running,
+  value,
+  options,
+  onValue,
+  onConfig,
+  onTarget,
+}: FieldProps) {
   const active = (s?: RunState) => s === "starting" || s === "running" || s === "stopping";
   const [inUse, setInUse] = useState(false);
   const port = typeof value === "number" ? value : Number(value);
@@ -112,7 +167,10 @@ function FieldEditor({ field: f, config, apps, states, running, value, options, 
   useEffect(() => {
     if (f.kind !== "port" || running || !Number.isInteger(port)) return setInUse(false);
     let live = true;
-    api.portIsFree(port).then((free) => live && setInUse(!free)).catch(() => {});
+    api
+      .portIsFree(port)
+      .then((free) => live && setInUse(!free))
+      .catch(() => {});
     return () => {
       live = false;
     };
@@ -123,7 +181,11 @@ function FieldEditor({ field: f, config, apps, states, running, value, options, 
     const clash = apps
       .flatMap((a) => a.configs.map((c) => ({ app: a, cfg: c })))
       .find(
-        ({ cfg }) => cfg.id !== config.id && cfg.profileId === config.profileId && active(states[cfg.id]?.state) && Number(cfg.values[f.key] ?? f.default) === port,
+        ({ cfg }) =>
+          cfg.id !== config.id &&
+          cfg.profileId === config.profileId &&
+          active(states[cfg.id]?.state) &&
+          Number(cfg.values[f.key] ?? f.default) === port,
       );
     const target = config.targets[f.key] ?? f.target;
     return (
@@ -137,11 +199,20 @@ function FieldEditor({ field: f, config, apps, states, running, value, options, 
             value={Number.isFinite(port) ? port : ""}
             onChange={(e) => onValue(e.target.value === "" ? null : Number(e.target.value))}
           />
-          <button onClick={async () => { const p = await api.freePort(Number.isFinite(port) ? port : 3000); if (p) onValue(p); }}>
+          <button
+            onClick={async () => {
+              const p = await api.freePort(Number.isFinite(port) ? port : 3000);
+              if (p) onValue(p);
+            }}
+          >
             Pick free port
           </button>
           {!running && inUse && <span className="warn">Port {port} is in use</span>}
-          {clash && <span className="warn">Also used by {clash.app.name} / {clash.cfg.name}</span>}
+          {clash && (
+            <span className="warn">
+              Also used by {clash.app.name} / {clash.cfg.name}
+            </span>
+          )}
         </div>
         {f.targetEditable && (
           <div className="inline target">
@@ -155,7 +226,9 @@ function FieldEditor({ field: f, config, apps, states, running, value, options, 
             </select>
             <input
               value={targetText(target)}
-              onChange={(e) => onTarget(targetMode(target) === "arg" ? { arg: e.target.value } : { env: e.target.value })}
+              onChange={(e) =>
+                onTarget(targetMode(target) === "arg" ? { arg: e.target.value } : { env: e.target.value })
+              }
             />
           </div>
         )}
@@ -169,10 +242,16 @@ function FieldEditor({ field: f, config, apps, states, running, value, options, 
         <span>{f.label}</span>
         <select value={typeof value === "string" ? value : ""} onChange={(e) => onValue(e.target.value || null)}>
           <option value="">
-            {f.key === "jdk" ? "Default (from PATH / JAVA_HOME)" : f.key === "python" ? "Auto (detected .venv for Python kinds, else PATH)" : "Auto-detect"}
+            {f.key === "jdk"
+              ? "Default (from PATH / JAVA_HOME)"
+              : f.key === "python"
+                ? "Auto (detected .venv for Python kinds, else PATH)"
+                : "Auto-detect"}
           </option>
           {options.map((o) => (
-            <option key={o} value={o}>{f.key === "python" ? o : basename(o)}</option>
+            <option key={o} value={o}>
+              {f.key === "python" ? o : basename(o)}
+            </option>
           ))}
         </select>
       </label>
@@ -206,13 +285,41 @@ function FieldEditor({ field: f, config, apps, states, running, value, options, 
 }
 
 const KINDS: { id: string; label: string; hint: string; placeholder: string }[] = [
-  { id: "command", label: "Generic command", hint: "Program and arguments; quotes group words. Shell operators (&&, |) are not interpreted.", placeholder: "uvicorn app.main:app --reload" },
-  { id: "python-module", label: "Python module (python -m)", hint: "Runs python -u -m <module> in the working folder.", placeholder: "example.worker" },
-  { id: "python-script", label: "Python script", hint: "Runs python -u <script> in the working folder.", placeholder: "scripts/worker.py" },
-  { id: "package-script", label: "Package script (npm / pnpm / yarn / bun)", hint: "Runs <package manager> run <script>; the manager is detected from the lockfile.", placeholder: "worker" },
+  {
+    id: "command",
+    label: "Generic command",
+    hint: "Program and arguments; quotes group words. Shell operators (&&, |) are not interpreted.",
+    placeholder: "uvicorn app.main:app --reload",
+  },
+  {
+    id: "python-module",
+    label: "Python module (python -m)",
+    hint: "Runs python -u -m <module> in the working folder.",
+    placeholder: "example.worker",
+  },
+  {
+    id: "python-script",
+    label: "Python script",
+    hint: "Runs python -u <script> in the working folder.",
+    placeholder: "scripts/worker.py",
+  },
+  {
+    id: "package-script",
+    label: "Package script (npm / pnpm / yarn / bun)",
+    hint: "Runs <package manager> run <script>; the manager is detected from the lockfile.",
+    placeholder: "worker",
+  },
 ];
 
-function CustomCommandEditor({ config, options, onValue }: { config: LaunchConfig; options: Record<string, string[]>; onValue: (k: string, v: unknown) => void }) {
+function CustomCommandEditor({
+  config,
+  options,
+  onValue,
+}: {
+  config: LaunchConfig;
+  options: Record<string, string[]>;
+  onValue: (k: string, v: unknown) => void;
+}) {
   const str = (k: string) => (typeof config.values[k] === "string" ? (config.values[k] as string) : "");
   const kind = KINDS.find((k) => k.id === (str("kind") || "command")) ?? KINDS[0];
   const venvs = options["python"] ?? [];
@@ -222,14 +329,29 @@ function CustomCommandEditor({ config, options, onValue }: { config: LaunchConfi
         <span>Preset</span>
         <select value={kind.id} onChange={(e) => onValue("kind", e.target.value)}>
           {KINDS.map((k) => (
-            <option key={k.id} value={k.id}>{k.label}</option>
+            <option key={k.id} value={k.id}>
+              {k.label}
+            </option>
           ))}
         </select>
         <small className="muted">{kind.hint}</small>
       </label>
       <label className="field">
-        <span>{kind.id === "command" ? "Command line" : kind.id === "python-module" ? "Module" : kind.id === "python-script" ? "Script" : "Script name"}</span>
-        <input value={str("command")} placeholder={kind.placeholder} spellCheck={false} onChange={(e) => onValue("command", e.target.value)} />
+        <span>
+          {kind.id === "command"
+            ? "Command line"
+            : kind.id === "python-module"
+              ? "Module"
+              : kind.id === "python-script"
+                ? "Script"
+                : "Script name"}
+        </span>
+        <input
+          value={str("command")}
+          placeholder={kind.placeholder}
+          spellCheck={false}
+          onChange={(e) => onValue("command", e.target.value)}
+        />
       </label>
       {kind.id !== "command" && (
         <label className="field">
@@ -243,52 +365,133 @@ function CustomCommandEditor({ config, options, onValue }: { config: LaunchConfi
           <select value={str("pm")} onChange={(e) => onValue("pm", e.target.value || null)}>
             <option value="">Auto-detect from lockfile</option>
             {["bun", "pnpm", "yarn", "npm"].map((o) => (
-              <option key={o} value={o}>{o}</option>
+              <option key={o} value={o}>
+                {o}
+              </option>
             ))}
           </select>
         </label>
       )}
       {kind.id.startsWith("python") && venvs.length === 0 && !str("python") && (
-        <small className="muted">No .venv found in the working folder or its parents; python from PATH is used.</small>
+        <small className="muted">
+          No .venv found in the working folder or its parents; python from PATH is used.
+        </small>
       )}
     </>
   );
 }
 
-function EnvEditor({ env, onChange }: { env: Record<string, string>; onChange: (e: Record<string, string>) => void }) {
+function EnvEditor({
+  id,
+  env,
+  onChange,
+}: {
+  id: string;
+  env: Record<string, string>;
+  onChange: (e: Record<string, string>) => void;
+}) {
   const rows = Object.entries(env);
+  const [secret, setSecret] = useState("");
+  const latest = useRef({ env, onChange });
+  useEffect(() => {
+    latest.current = { env, onChange };
+  }, [env, onChange]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const store = async (key: string, value: string) => {
+    setBusy(true);
+    setError("");
+    try {
+      await api.storeSecret(id, key, value);
+      latest.current.onChange({ ...latest.current.env, [key]: "keyring://app-runner" });
+      setDraftKey("");
+      setSecret("");
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   const [draftKey, setDraftKey] = useState("");
   const add = () => {
     const k = draftKey.trim();
-    if (!k || k in env) return;
+    if (!k || k in env || secret) return;
     onChange({ ...env, [k]: "" });
     setDraftKey("");
   };
   return (
     <div className="field">
       <span>Environment variables</span>
-      <table className="env">
-        <tbody>
-          {rows.map(([k, v]) => (
-            <tr key={k}>
-              <td><code>{k}</code></td>
-              <td><input value={v} onChange={(e) => onChange({ ...env, [k]: e.target.value })} /></td>
-              <td>
-                <button title="Remove" onClick={() => { const { [k]: _gone, ...rest } = env; onChange(rest); }}>×</button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <div className="inline">
-        <input
-          placeholder="NEW_VARIABLE"
-          value={draftKey}
-          onChange={(e) => setDraftKey(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && add()}
-        />
-        <button onClick={add}>Add</button>
-      </div>
+      <small className="muted">
+        Plain values are stored in apps.json. Save sensitive values in the OS credential store. Removing a
+        reference leaves the stored credential intact.
+      </small>
+      <fieldset disabled={busy}>
+        <table className="env">
+          <tbody>
+            {rows.map(([k, v]) => (
+              <tr key={k}>
+                <td>
+                  <code>{k}</code>
+                </td>
+                <td>
+                  {v === "keyring://app-runner" ? (
+                    <small>Stored securely</small>
+                  ) : (
+                    <>
+                      <input
+                        aria-label={k}
+                        value={v}
+                        onChange={(e) => onChange({ ...env, [k]: e.target.value })}
+                      />
+                      <button disabled={!v} onClick={() => void store(k, v)}>
+                        Secure
+                      </button>
+                    </>
+                  )}
+                </td>
+                <td>
+                  <button
+                    title="Remove"
+                    onClick={() => {
+                      const { [k]: _gone, ...rest } = env;
+                      onChange(rest);
+                    }}
+                  >
+                    ×
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <div className="inline">
+          <input
+            placeholder="NEW_VARIABLE"
+            value={draftKey}
+            onChange={(e) => setDraftKey(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && add()}
+          />
+          <button disabled={!!secret} onClick={add}>
+            Add plain
+          </button>
+          <input
+            type="password"
+            autoComplete="off"
+            aria-label="Secret value"
+            placeholder="Secret value"
+            value={secret}
+            onChange={(e) => setSecret(e.target.value)}
+          />
+          <button
+            disabled={!secret || !draftKey.trim() || draftKey.trim() in env}
+            onClick={() => void store(draftKey.trim(), secret)}
+          >
+            Save secret
+          </button>
+        </div>
+        {error && <small role="alert">{error}</small>}
+      </fieldset>
     </div>
   );
 }

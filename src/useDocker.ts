@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { api, type DockerStatus } from "./api";
 
-const POLL_MS = 5000;
+import { usePoll } from "./usePoll";
+
+const POLL_MS = 20000;
 const STARTING_POLL_MS = 2000;
 const START_TIMEOUT_MS = 3 * 60 * 1000;
 
@@ -11,26 +13,21 @@ export function useDocker(onError: (msg: string) => void) {
   const [starting, setStarting] = useState(false);
   const startedAt = useRef(0);
 
-  const check = useCallback(async () => {
-    try {
-      const s = await api.dockerStatus();
-      setStatus(s);
-      if (s === "running") setStarting(false);
-      else if (startedAt.current && Date.now() - startedAt.current > START_TIMEOUT_MS) {
+  const apply = useCallback(
+    (status: DockerStatus | null) => {
+      setStatus(status);
+      if (status === "running") {
+        setStarting(false);
+        startedAt.current = 0;
+      } else if (startedAt.current && Date.now() - startedAt.current > START_TIMEOUT_MS) {
         setStarting(false);
         startedAt.current = 0;
         onError("Docker did not become ready in 3 minutes. Check Docker Desktop.");
       }
-    } catch {
-      /* transient; try again next tick */
-    }
-  }, [onError]);
-
-  useEffect(() => {
-    void check();
-    const t = setInterval(() => void check(), starting ? STARTING_POLL_MS : POLL_MS);
-    return () => clearInterval(t);
-  }, [check, starting]);
+    },
+    [onError],
+  );
+  const check = usePoll(api.dockerStatus, apply, starting ? STARTING_POLL_MS : POLL_MS);
 
   const start = useCallback(async () => {
     try {

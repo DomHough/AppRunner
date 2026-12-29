@@ -26,7 +26,12 @@ struct Asset {
 }
 
 fn release_version(release: &Release, channel: ReleaseChannel) -> Option<Version> {
-    if release.draft || !release.assets.iter().any(|asset| asset.name == "latest.json") {
+    if release.draft
+        || !release
+            .assets
+            .iter()
+            .any(|asset| asset.name == "latest.json")
+    {
         return None;
     }
     let version = Version::parse(release.tag_name.strip_prefix('v')?).ok()?;
@@ -36,7 +41,8 @@ fn release_version(release: &Release, channel: ReleaseChannel) -> Option<Version
 }
 
 fn is_update(current: &Version, latest: &Version, channel: ReleaseChannel) -> bool {
-    latest > current || (channel == ReleaseChannel::Prod && !current.pre.is_empty() && latest.pre.is_empty())
+    latest > current
+        || (channel == ReleaseChannel::Prod && !current.pre.is_empty() && latest.pre.is_empty())
 }
 
 async fn latest_release(channel: ReleaseChannel) -> Result<Option<Version>, String> {
@@ -51,11 +57,21 @@ async fn latest_release(channel: ReleaseChannel) -> Result<Option<Version>, Stri
     // A production release may be buried beneath many development releases. Continue to the next
     // page when a page contains no eligible versions. Pick the highest version within the page.
     for page in 1.. {
-        let releases: Vec<Release> = client.get(format!("{RELEASES}?per_page=100&page={page}"))
-            .send().await.map_err(|e| e.to_string())?
-            .error_for_status().map_err(|e| e.to_string())?
-            .json().await.map_err(|e| e.to_string())?;
-        if let Some(version) = releases.iter().filter_map(|release| release_version(release, channel)).max() {
+        let releases: Vec<Release> = client
+            .get(format!("{RELEASES}?per_page=100&page={page}"))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .error_for_status()
+            .map_err(|e| e.to_string())?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+        if let Some(version) = releases
+            .iter()
+            .filter_map(|release| release_version(release, channel))
+            .max()
+        {
             return Ok(Some(version));
         }
         if releases.len() < 100 {
@@ -80,12 +96,20 @@ pub async fn check(app: &AppHandle, channel: ReleaseChannel) -> UpdateInfo {
     match latest_release(channel).await {
         Ok(latest) => UpdateInfo {
             current: current.to_string(),
-            available: latest.as_ref().is_some_and(|version| is_update(current, version, channel)),
+            available: latest
+                .as_ref()
+                .is_some_and(|version| is_update(current, version, channel)),
             latest: latest.map(|version| version.to_string()),
             error: None,
             channel,
         },
-        Err(error) => UpdateInfo { current: current.to_string(), latest: None, available: false, error: Some(error), channel },
+        Err(error) => UpdateInfo {
+            current: current.to_string(),
+            latest: None,
+            available: false,
+            error: Some(error),
+            channel,
+        },
     }
 }
 
@@ -110,7 +134,14 @@ pub struct Service(Mutex<UpdateState>);
 
 impl Default for Service {
     fn default() -> Self {
-        Self(Mutex::new(UpdateState { progress: Progress { phase: "idle", log: String::new(), version: None }, prepared: None }))
+        Self(Mutex::new(UpdateState {
+            progress: Progress {
+                phase: "idle",
+                log: String::new(),
+                version: None,
+            },
+            prepared: None,
+        }))
     }
 }
 
@@ -125,7 +156,11 @@ impl Service {
             return Err("An update is in progress".into());
         }
         state.prepared = None;
-        state.progress = Progress { phase: "idle", log: String::new(), version: None };
+        state.progress = Progress {
+            phase: "idle",
+            log: String::new(),
+            version: None,
+        };
         Ok(())
     }
 
@@ -135,66 +170,132 @@ impl Service {
             return Err("An update is already in progress".into());
         }
         state.prepared = None;
-        state.progress = Progress { phase: "downloading", log: "Finding the release…".into(), version: Some(version.into()) };
+        state.progress = Progress {
+            phase: "downloading",
+            log: "Finding the release…".into(),
+            version: Some(version.into()),
+        };
         Ok(())
     }
 
-    pub async fn download(&self, app: &AppHandle, channel: ReleaseChannel, expected: &str) -> Result<(), String> {
+    pub async fn download(
+        &self,
+        app: &AppHandle,
+        channel: ReleaseChannel,
+        expected: &str,
+    ) -> Result<(), String> {
         let result = self.prepare(app, channel, expected).await;
         let mut state = self.0.lock().unwrap();
         match result {
             Ok(prepared) => {
-                state.progress = Progress { phase: "ready", log: format!("Version {} downloaded and verified.", prepared.update.version), version: Some(prepared.update.version.clone()) };
+                state.progress = Progress {
+                    phase: "ready",
+                    log: format!(
+                        "Version {} downloaded and verified.",
+                        prepared.update.version
+                    ),
+                    version: Some(prepared.update.version.clone()),
+                };
                 state.prepared = Some(prepared);
                 Ok(())
             }
             Err(error) => {
-                state.progress = Progress { phase: "failed", log: error.clone(), version: None };
+                state.progress = Progress {
+                    phase: "failed",
+                    log: error.clone(),
+                    version: None,
+                };
                 Err(error)
             }
         }
     }
 
-    async fn prepare(&self, app: &AppHandle, channel: ReleaseChannel, expected: &str) -> Result<Prepared, String> {
-        let version = latest_release(channel).await?.ok_or("No release is available for this channel")?;
-        if version.to_string() != expected || !is_update(&app.package_info().version, &version, channel) {
+    async fn prepare(
+        &self,
+        app: &AppHandle,
+        channel: ReleaseChannel,
+        expected: &str,
+    ) -> Result<Prepared, String> {
+        let version = latest_release(channel)
+            .await?
+            .ok_or("No release is available for this channel")?;
+        if version.to_string() != expected
+            || !is_update(&app.package_info().version, &version, channel)
+        {
             return Err("The available release changed. Close this dialog and check again.".into());
         }
-        let endpoint = format!("{DOWNLOADS}/v{version}/latest.json").parse().map_err(|_| "Invalid release URL".to_string())?;
+        let endpoint = format!("{DOWNLOADS}/v{version}/latest.json")
+            .parse()
+            .map_err(|_| "Invalid release URL".to_string())?;
         let expected_version = version.clone();
-        let updater = app.updater_builder()
-            .endpoints(vec![endpoint]).map_err(|e| e.to_string())?
-            .version_comparator(move |current, remote| remote.version == expected_version && is_update(&current, &remote.version, channel))
-            .build().map_err(|e| e.to_string())?;
-        let update = updater.check().await.map_err(|e| e.to_string())?.ok_or("Release manifest does not match the selected update")?;
+        let updater = app
+            .updater_builder()
+            .endpoints(vec![endpoint])
+            .map_err(|e| e.to_string())?
+            .version_comparator(move |current, remote| {
+                remote.version == expected_version && is_update(&current, &remote.version, channel)
+            })
+            .build()
+            .map_err(|e| e.to_string())?;
+        let update = updater
+            .check()
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("Release manifest does not match the selected update")?;
         let mut downloaded = 0u64;
-        let bytes = update.download(|chunk, total| {
-            downloaded += chunk as u64;
-            let log = match total {
-                Some(total) => format!("Downloaded {:.1} of {:.1} MB", downloaded as f64 / 1_000_000.0, total as f64 / 1_000_000.0),
-                None => format!("Downloaded {:.1} MB", downloaded as f64 / 1_000_000.0),
-            };
-            self.0.lock().unwrap().progress.log = log;
-        }, || {
-            self.0.lock().unwrap().progress.log = "Verifying the release signature…".into();
-        }).await.map_err(|e| e.to_string())?;
+        let bytes = update
+            .download(
+                |chunk, total| {
+                    downloaded += chunk as u64;
+                    let log = match total {
+                        Some(total) => format!(
+                            "Downloaded {:.1} of {:.1} MB",
+                            downloaded as f64 / 1_000_000.0,
+                            total as f64 / 1_000_000.0
+                        ),
+                        None => format!("Downloaded {:.1} MB", downloaded as f64 / 1_000_000.0),
+                    };
+                    self.0.lock().unwrap().progress.log = log;
+                },
+                || {
+                    self.0.lock().unwrap().progress.log = "Verifying the release signature…".into();
+                },
+            )
+            .await
+            .map_err(|e| e.to_string())?;
         Ok(Prepared { update, bytes })
     }
 
-    pub fn install(&self, expected: &str, stop_apps: impl FnOnce()) -> Result<(), String> {
+    pub fn install(
+        &self,
+        expected: &str,
+        stop_apps: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
         let prepared = {
             let mut state = self.0.lock().unwrap();
             if state.prepared.as_ref().map(|p| p.update.version.as_str()) != Some(expected) {
                 return Err("Download and verify the selected update before installing".into());
             }
             let prepared = state.prepared.take().unwrap();
-            state.progress = Progress { phase: "installing", log: "Installing the verified release…".into(), version: Some(expected.into()) };
+            state.progress = Progress {
+                phase: "installing",
+                log: "Installing the verified release…".into(),
+                version: Some(expected.into()),
+            };
             prepared
         };
-        stop_apps();
-        if let Err(error) = prepared.update.install(&prepared.bytes) {
+        if let Err(error) = stop_apps().and_then(|_| {
+            prepared
+                .update
+                .install(&prepared.bytes)
+                .map_err(|e| e.to_string())
+        }) {
             let error = error.to_string();
-            self.0.lock().unwrap().progress = Progress { phase: "failed", log: error.clone(), version: None };
+            self.0.lock().unwrap().progress = Progress {
+                phase: "failed",
+                log: error.clone(),
+                version: None,
+            };
             return Err(error);
         }
         Ok(())
@@ -206,7 +307,14 @@ mod tests {
     use super::*;
 
     fn release(tag_name: &str, prerelease: bool) -> Release {
-        Release { tag_name: tag_name.into(), draft: false, prerelease, assets: vec![Asset { name: "latest.json".into() }] }
+        Release {
+            tag_name: tag_name.into(),
+            draft: false,
+            prerelease,
+            assets: vec![Asset {
+                name: "latest.json".into(),
+            }],
+        }
     }
 
     #[test]

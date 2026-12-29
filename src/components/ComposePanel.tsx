@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { api, type ComposeInfo, type DockerStatus } from "../api";
 
+import { usePoll } from "../usePoll";
+
 interface Props {
+  flush: () => Promise<void>;
   configId: string;
   file: string;
   dockerStatus: DockerStatus | null;
@@ -11,30 +14,30 @@ interface Props {
 }
 
 /** Shown when the configuration needs Docker (a compose file was found). */
-export default function ComposePanel({ configId, file, dockerStatus, dockerStarting, onStartDocker, onError }: Props) {
+export default function ComposePanel({
+  flush,
+  configId,
+  file,
+  dockerStatus,
+  dockerStarting,
+  onStartDocker,
+  onError,
+}: Props) {
   const [info, setInfo] = useState<ComposeInfo | null>(null);
   const [busy, setBusy] = useState<"up" | "stop" | null>(null);
 
-  const refresh = useCallback(() => {
-    api.composeInfo(configId).then(setInfo).catch(() => setInfo(null));
-  }, [configId]);
-
-  useEffect(() => {
-    setInfo(null);
-    refresh();
-    const t = setInterval(refresh, 6000);
-    return () => clearInterval(t);
-  }, [refresh, dockerStatus]);
+  const load = useCallback(() => api.composeInfo(configId, file), [configId, file]);
+  usePoll(load, setInfo, dockerStatus === "running" && !busy ? 10000 : null, file);
 
   const act = async (kind: "up" | "stop") => {
     setBusy(kind);
     try {
-      await (kind === "up" ? api.composeUp(configId) : api.composeStop(configId));
+      await flush();
+      await (kind === "up" ? api.composeUp(configId, file) : api.composeStop(configId, file));
     } catch (e) {
       onError(String(e));
     } finally {
       setBusy(null);
-      refresh();
     }
   };
 
@@ -45,7 +48,12 @@ export default function ComposePanel({ configId, file, dockerStatus, dockerStart
       <span className="badge">Docker</span>
       <span>
         Needs services from <code>{file}</code>
-        {dockerUp && (running.length ? ` (running: ${running.join(", ")})` : " (not running)")}
+        {dockerUp &&
+          (!info
+            ? " (status unavailable)"
+            : running.length
+              ? ` (running: ${running.join(", ")})`
+              : " (not running)")}
       </span>
       <span className="grow" />
       {!dockerUp ? (

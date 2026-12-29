@@ -10,8 +10,6 @@ export interface Console {
   fit: FitAddon;
   search: SearchAddon;
   el: HTMLDivElement;
-  /** Output received while the user is selecting text; flushed once the selection is gone. */
-  pending: string[];
   dragging: boolean;
 }
 
@@ -53,70 +51,75 @@ export function setLogWrap(mode: LogWrap) {
   localStorage.setItem("logWrap", mode);
 }
 
-const consoles = new Map<string, Console>();
+/** xterm queues viewport work on open (timer) and reset (animation frame).
+ * Detach immediately and let those callbacks finish while the renderer exists.
+ */
+export function disposeTerminal(term: Terminal) {
+  term.element?.remove();
+  window.setTimeout(() => window.requestAnimationFrame(() => term.dispose()), 0);
+}
 
-/** One long-lived read-only terminal per app, so switching apps keeps scrollback. */
-export function getConsole(id: string): Console {
-  let c = consoles.get(id);
-  if (!c) {
-    const term = new Terminal({
-      theme: termTheme,
-      disableStdin: true,
-      cursorBlink: false,
-      cursorStyle: "bar",
-      cursorInactiveStyle: "none",
-      scrollback: 20000,
-      fontFamily: "'Cascadia Mono', Consolas, 'Courier New', monospace",
-      fontSize: 13,
-      allowProposedApi: true,
-    });
-    const fit = new FitAddon();
-    const search = new SearchAddon();
-    term.loadAddon(fit);
-    term.loadAddon(search);
-    term.loadAddon(new WebLinksAddon((_e, uri) => void openUrl(uri)));
-    const el = document.createElement("div");
-    el.className = "term-host";
-    term.open(el);
-    const con: Console = { term, fit, search, el, pending: [], dragging: false };
-    c = con;
-    consoles.set(id, c);
+// Only the visible view owns an xterm. History lives in runner-core.
+export function createConsole(): Console {
+  const term = new Terminal({
+    theme: termTheme,
+    disableStdin: true,
+    cursorBlink: false,
+    cursorStyle: "bar",
+    cursorInactiveStyle: "none",
+    scrollback: 4000,
+    fontFamily: "'Cascadia Mono', Consolas, 'Courier New', monospace",
+    fontSize: 13,
+    allowProposedApi: true,
+  });
+  const fit = new FitAddon();
+  const search = new SearchAddon();
+  term.loadAddon(fit);
+  term.loadAddon(search);
+  term.loadAddon(new WebLinksAddon((_e, uri) => void openUrl(uri)));
+  const el = document.createElement("div");
+  el.className = "term-host";
+  term.open(el);
+  const con: Console = { term, fit, search, el, dragging: false };
 
-    const copySelection = () => {
-      const text = term.getSelection();
-      if (text) void navigator.clipboard.writeText(text).catch(() => undefined);
-      return text.length > 0;
-    };
-    // Ctrl+C / Ctrl+Insert copy the selection instead of being swallowed by the (stdin-less) terminal.
-    term.attachCustomKeyEventHandler((e) => {
-      if (e.type === "keydown" && e.ctrlKey && !e.altKey && (e.code === "KeyC" || e.code === "Insert") && term.hasSelection()) {
-        copySelection();
-        e.preventDefault();
-        return false;
-      }
-      if (e.type === "keydown" && e.key === "Escape" && term.hasSelection()) term.clearSelection();
-      return true;
-    });
-    // Right-click copies the selection (no native menu on the canvas-backed terminal).
-    el.addEventListener("contextmenu", (e) => {
-      e.preventDefault();
+  const copySelection = () => {
+    const text = term.getSelection();
+    if (text) void navigator.clipboard.writeText(text).catch(() => undefined);
+    return text.length > 0;
+  };
+  // Ctrl+C / Ctrl+Insert copy the selection instead of being swallowed by the (stdin-less) terminal.
+  term.attachCustomKeyEventHandler((e) => {
+    if (
+      e.type === "keydown" &&
+      e.ctrlKey &&
+      !e.altKey &&
+      (e.code === "KeyC" || e.code === "Insert") &&
+      term.hasSelection()
+    ) {
       copySelection();
-    });
-    // Hold new output while a selection exists or the mouse is dragging, so it isn't scrolled away or lost.
-    el.addEventListener("mousedown", (e) => {
-      if (e.button !== 0) return;
-      con.dragging = true;
-      const up = () => {
-        con.dragging = false;
-        window.removeEventListener("mouseup", up, true);
-        flushPending(con);
-      };
-      window.addEventListener("mouseup", up, true);
-    });
-    limitSelectionToText(term);
-    term.onSelectionChange(() => flushPending(con));
-  }
-  return c;
+      e.preventDefault();
+      return false;
+    }
+    if (e.type === "keydown" && e.key === "Escape" && term.hasSelection()) term.clearSelection();
+    return true;
+  });
+  // Right-click copies the selection (no native menu on the canvas-backed terminal).
+  el.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    copySelection();
+  });
+  // Hold new output while a selection exists or the mouse is dragging, so it isn't scrolled away or lost.
+  el.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    con.dragging = true;
+    const up = () => {
+      con.dragging = false;
+      window.removeEventListener("mouseup", up, true);
+    };
+    window.addEventListener("mouseup", up, true);
+  });
+  limitSelectionToText(term);
+  return con;
 }
 
 /**
@@ -146,8 +149,14 @@ export function limitSelectionToText(term: Terminal, keepCursorRow = false): voi
     let { x: ex, y: ey } = pos.end; // end is exclusive
     if (sy > ey || (sy === ey && sx > ex)) [sx, sy, ex, ey] = [ex, ey, sx, sy];
     // a start past the end of its line begins on the next line
-    if (sx >= len(sy) && sy < ey) { sy++; sx = 0; }
-    if (ey > last) { ey = last; ex = len(last); }
+    if (sx >= len(sy) && sy < ey) {
+      sy++;
+      sx = 0;
+    }
+    if (ey > last) {
+      ey = last;
+      ex = len(last);
+    }
     if (ex > len(ey)) ex = len(ey);
     if (sx === pos.start.x && sy === pos.start.y && ex === pos.end.x && ey === pos.end.y) return;
     busy = true;
@@ -172,37 +181,4 @@ export function limitSelectionToText(term: Terminal, keepCursorRow = false): voi
   term.onSelectionChange(() => {
     if (!down && !busy) clamp(); // select-all, keyboard or programmatic selections
   });
-}
-
-function flushPending(c: Console) {
-  if (c.dragging || c.term.hasSelection() || !c.pending.length) return;
-  const data = c.pending.join("");
-  c.pending = [];
-  c.term.write(data);
-}
-
-/** Write log output, holding it back while the user is selecting or has a selection. */
-export function writeLog(id: string, data: string) {
-  const c = getConsole(id);
-  if (c.dragging || c.term.hasSelection()) {
-    c.pending.push(data);
-    // bound memory if the selection is left in place for long
-    if (c.pending.length > 20000) c.pending.splice(0, c.pending.length - 20000);
-    return;
-  }
-  c.term.write(data);
-}
-
-export function resetLog(id: string) {
-  const c = getConsole(id);
-  c.pending = [];
-  c.term.reset();
-}
-
-export function disposeConsole(id: string) {
-  const c = consoles.get(id);
-  if (c) {
-    c.term.dispose();
-    consoles.delete(id);
-  }
 }
