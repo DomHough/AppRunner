@@ -218,6 +218,8 @@ fn compose_file(ctx: &Ctx, id: &str, expected: &str) -> Res<PathBuf> {
 struct ComposeInfo {
     status: DockerStatus,
     running: Vec<String>,
+    /// Every service of the file; just the running ones when it cannot be read.
+    services: Vec<String>,
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Res<T> {
@@ -587,13 +589,22 @@ async fn ports_overview(
 #[tauri::command]
 async fn compose_info(ctx: State<'_, Ctx>, id: String, expected: String) -> Res<ComposeInfo> {
     let file = compose_file(&ctx, &id, &expected)?;
-    let running = blocking(move || docker::running_services(&file))
-        .await?
-        .map_err(err)?;
-    Ok(ComposeInfo {
-        status: DockerStatus::Running,
-        running,
+    blocking(move || {
+        let running = docker::running_services(&file)?;
+        let mut services = docker::services(&file).unwrap_or_default();
+        for name in &running {
+            if !services.contains(name) {
+                services.push(name.clone());
+            }
+        }
+        Ok::<_, anyhow::Error>(ComposeInfo {
+            status: DockerStatus::Running,
+            running,
+            services,
+        })
     })
+    .await?
+    .map_err(err)
 }
 
 #[tauri::command]

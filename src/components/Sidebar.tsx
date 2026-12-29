@@ -1,14 +1,23 @@
-import { combinedState, isActive, type App, type Group, type Profile, type StateEvent } from "../api";
+import { combinedState, isActive, type App, type Group, type RunState, type StateEvent } from "../api";
+import GitStatus from "./GitStatus";
+import { Icon, IconButton, Mark, STATE_LABEL } from "./ui";
 
 interface Props {
   apps: App[];
   groups: Group[];
-  profiles: Profile[];
   states: Record<string, StateEvent>;
-  compose: Record<string, string>;
+  /** Port of each configuration, when one is known. */
+  portOf: (configId: string) => number | null;
+  /** Number of port conflicts. */
+  conflicts: number;
+  portsOpen: boolean;
+  /** Null while the Ports view is open. */
   selectedConfigId: string | null;
+  onPorts: () => void;
   onSelect: (appId: string, configId: string | null) => void;
   onAdd: () => void;
+  onAddConfig: (a: App) => void;
+  onAppSettings: (a: App) => void;
   onNewGroup: () => void;
   onEditGroup: (g: Group) => void;
   onStartConfig: (id: string) => void;
@@ -17,125 +26,141 @@ interface Props {
   onStopApp: (id: string) => void;
   onStartGroup: (id: string) => void;
   onStopGroup: (id: string) => void;
+  onError: (msg: string) => void;
 }
 
 export default function Sidebar(p: Props) {
-  const profileName = (id: string) => p.profiles.find((x) => x.id === id)?.name ?? id;
+  const stateOf = (id: string): RunState => p.states[id]?.state ?? "stopped";
   const configCount = p.apps.reduce((n, a) => n + a.configs.length, 0);
   return (
-    <aside className="sidebar">
-      <div className="sidebar-scroll">
-        {p.groups.length > 0 && <h3>Groups</h3>}
+    <aside className="ar-sidebar" aria-label="Apps">
+      <div className="ar-sidebar-scroll">
+        <div className={`ar-row ${p.portsOpen ? "selected" : ""}`.trim()}>
+          <button className="ar-row-main flush" aria-current={p.portsOpen ? "page" : undefined} onClick={p.onPorts}>
+            <Icon name="ports" />
+            <span className="ar-row-name">Ports</span>
+            {p.conflicts > 0 && (
+              <span className="ar-badge red">
+                {p.conflicts} {p.conflicts === 1 ? "conflict" : "conflicts"}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {p.groups.length > 0 && <h2>Groups</h2>}
         {p.groups.map((g) => {
-          const anyActive = g.configIds.some((id) => isActive(p.states[id]?.state));
+          const name = g.name || "Untitled group";
+          const states = g.configIds.map(stateOf);
+          const active = states.filter(isActive).length;
           return (
-            <div className="row group-row" key={g.id}>
-              <button className="row-name select-row" title="Edit group" onClick={() => p.onEditGroup(g)}>
-                {g.name || "Untitled group"} <small>{g.configIds.length} configs</small>
+            <div className="ar-row" key={g.id}>
+              <button className="ar-row-main flush" title={`Edit ${name}`} onClick={() => p.onEditGroup(g)}>
+                <Mark state={combinedState(states)} />
+                <span className="ar-row-name">{name}</span>
+                <span className="ar-row-meta">
+                  {active === 0
+                    ? "Stopped"
+                    : active === states.length
+                      ? `${active} running`
+                      : `${active} of ${states.length}`}
+                </span>
               </button>
-              {anyActive && (
-                <button title="Stop all in group" onClick={() => p.onStopGroup(g.id)}>
-                  ■
-                </button>
+              {active < states.length && (
+                <IconButton label={`Run ${name}`} icon="play" className="run" onClick={() => p.onStartGroup(g.id)} />
               )}
-              <button title="Start group" className="go" onClick={() => p.onStartGroup(g.id)}>
-                ▶
-              </button>
+              {active > 0 && <IconButton label={`Stop ${name}`} icon="stop" onClick={() => p.onStopGroup(g.id)} />}
             </div>
           );
         })}
-        <h3>Apps</h3>
-        {p.apps.map((a) => {
-          const appState = combinedState(a.configs.map((c) => p.states[c.id]?.state));
+
+        <h2>Apps</h2>
+        {p.apps.length === 0 && <p className="ar-hint">Apps you add appear here.</p>}
+        {p.apps.map((a, index) => {
+          const active = a.configs.filter((c) => isActive(stateOf(c.id))).length;
+          const many = a.configs.length > 1;
           return (
-            <div className="app-block" key={a.id}>
-              <div className="row app-row">
-                <span className={`dot ${appState}`} title={appState} />
-                <button className="row-name select-row" onClick={() => p.onSelect(a.id, a.configs[0]?.id ?? null)}>
-                  <strong>{a.name}</strong>
+            <section className="ar-app" key={a.id} aria-label={a.name} style={index === 0 ? { marginTop: 0 } : undefined}>
+              <div className="ar-app-head">
+                <button className="name" title={a.path} onClick={() => p.onSelect(a.id, a.configs[0]?.id ?? null)}>
+                  {a.name}
                 </button>
-                {a.configs.length > 1 && isActive(appState) && (
-                  <button
-                    title="Stop all configurations"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      p.onStopApp(a.id);
-                    }}
-                  >
-                    ■
-                  </button>
+                {many && active < a.configs.length && (
+                  <IconButton
+                    label={`Run all in ${a.name}`}
+                    icon="play-all"
+                    className="run"
+                    onClick={() => p.onStartApp(a.id)}
+                  />
                 )}
-                {a.configs.length > 1 && (
-                  <button
-                    title="Run all configurations"
-                    className="go"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      p.onStartApp(a.id);
-                    }}
-                  >
-                    ▶▶
-                  </button>
+                {many && active > 0 && (
+                  <IconButton label={`Stop all in ${a.name}`} icon="stop" onClick={() => p.onStopApp(a.id)} />
                 )}
+                <IconButton label={`Add configuration to ${a.name}`} icon="plus" onClick={() => p.onAddConfig(a)} />
+                <IconButton label={`${a.name} settings`} icon="settings" onClick={() => p.onAppSettings(a)} />
               </div>
+              <GitStatus appId={a.id} running={active > 0} onError={p.onError} />
               {a.configs.map((c) => {
-                const st = p.states[c.id]?.state ?? "stopped";
+                const state = stateOf(c.id);
+                const port = p.portOf(c.id);
+                const selected = c.id === p.selectedConfigId;
+                const steady = state === "running" || state === "stopped";
                 return (
-                  <div key={c.id} className={`row config-row ${c.id === p.selectedConfigId ? "selected" : ""}`}>
-                    <span className={`dot ${st}`} title={st} />
+                  <div key={c.id} className={`ar-row ${selected ? "selected" : ""}`.trim()}>
                     <button
-                      className="row-name select-row"
-                      aria-current={c.id === p.selectedConfigId}
+                      className="ar-row-main"
+                      aria-current={selected ? "page" : undefined}
+                      aria-label={`${c.name}, ${STATE_LABEL[state].toLowerCase()}`}
+                      title={c.name}
                       onClick={() => p.onSelect(a.id, c.id)}
                     >
-                      {c.name}{" "}
-                      <small>
-                        {profileName(c.profileId)}
-                        {c.folder ? ` · ${c.folder}` : ""}
-                      </small>
-                      {p.compose[c.id] && (
-                        <span className="badge" title={`Uses ${p.compose[c.id]}`}>
-                          docker
+                      <Mark state={state} />
+                      <span className="ar-row-name">{c.name}</span>
+                      {steady ? (
+                        port !== null && <span className="ar-row-meta port">{port}</span>
+                      ) : (
+                        <span className="ar-row-meta" data-state={state === "stopping" ? "starting" : state}>
+                          {STATE_LABEL[state]}
                         </span>
                       )}
                     </button>
-                    {isActive(st) ? (
-                      <button
-                        title="Stop"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          p.onStopConfig(c.id);
-                        }}
-                      >
-                        ■
-                      </button>
+                    {isActive(state) ? (
+                      <IconButton
+                        label={`Stop ${c.name}`}
+                        icon="stop"
+                        disabled={state === "stopping"}
+                        onClick={() => p.onStopConfig(c.id)}
+                      />
                     ) : (
-                      <button
-                        title="Run"
-                        className="go"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          p.onStartConfig(c.id);
-                        }}
-                      >
-                        ▶
-                      </button>
+                      <IconButton
+                        label={`Run ${c.name}`}
+                        icon="play"
+                        className="run"
+                        onClick={() => p.onStartConfig(c.id)}
+                      />
                     )}
                   </div>
                 );
               })}
-            </div>
+            </section>
           );
         })}
       </div>
-      <div className="sidebar-actions">
-        <button className="primary" onClick={p.onAdd}>
-          + Add app
-        </button>
-        <button onClick={p.onNewGroup} disabled={configCount < 2}>
-          + Group
-        </button>
-      </div>
+      {p.apps.length > 0 && (
+        <div className="ar-sidebar-foot">
+          <button className="ar-btn quiet" onClick={p.onAdd}>
+            <Icon name="plus" />
+            Add app
+          </button>
+          <button
+            className="ar-btn quiet"
+            onClick={p.onNewGroup}
+            disabled={configCount < 2}
+            title={configCount < 2 ? "A group needs at least two configurations" : undefined}
+          >
+            New group
+          </button>
+        </div>
+      )}
     </aside>
   );
 }

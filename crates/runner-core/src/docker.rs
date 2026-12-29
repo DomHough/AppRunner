@@ -134,7 +134,11 @@ fn compose(file: &Path, args: &[&str]) -> Result<std::process::Output> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let timeout = if args.first() == Some(&"ps") { 6 } else { 300 };
+    let timeout = if matches!(args.first(), Some(&"ps" | &"config")) {
+        6
+    } else {
+        300
+    };
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -216,9 +220,7 @@ pub fn stop(file: &Path) -> Result<String> {
     checked(compose(file, &["stop"])?)
 }
 
-/// Names of the services currently running for this compose file.
-pub fn running_services(file: &Path) -> Result<Vec<String>> {
-    let out = compose(file, &["ps", "--services", "--status", "running"])?;
+fn names(out: std::process::Output) -> Result<Vec<String>> {
     if !out.status.success() {
         return Err(anyhow!("{}", text(&out)));
     }
@@ -228,6 +230,16 @@ pub fn running_services(file: &Path) -> Result<Vec<String>> {
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .collect())
+}
+
+/// Names of the services currently running for this compose file.
+pub fn running_services(file: &Path) -> Result<Vec<String>> {
+    names(compose(file, &["ps", "--services", "--status", "running"])?)
+}
+
+/// Names of every service `up` would start, running or not.
+pub fn services(file: &Path) -> Result<Vec<String>> {
+    names(compose(file, &["config", "--services"])?)
 }
 
 #[cfg(test)]

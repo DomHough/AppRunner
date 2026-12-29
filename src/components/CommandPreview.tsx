@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type App, type CommandPreview as Preview, type LaunchConfig } from "../api";
+import { Icon } from "./ui";
 
 const secret = "keyring://app-runner";
 const sensitive = /pass(word|wd)?|secret|token|credential|api.?key|private.?key|auth|connection.?string/i;
@@ -61,34 +62,41 @@ export default function CommandPreview({ app, config }: { app: App; config: Laun
   };
   const sensitiveArgs = pv && pv.args.some((a) => sensitive.test(a) || /:\/\/[^/]+:[^/]+@/.test(a));
   return (
-    <div className="field">
-      <span>Launch command (read-only)</span>
-      {error && <small className="warn">{error}</small>}
+    <section className="ar-form-side ar-section">
+      <h2 className="heading">What will run</h2>
+      {error && (
+        <span className="ar-hint warn-text" role="status">
+          {error}
+        </span>
+      )}
       {pv && (
         <>
-          <pre className="cmd">{sensitiveArgs && !reveal ? pv.program + " [arguments hidden]" : pv.command}</pre>
-          <small className="muted">in {pv.cwd}</small>
-          <pre className="cmd env-lines">
-            {Object.entries(pv.env)
-              .map(
-                ([key, value]) =>
-                  key +
-                  "=" +
-                  (value === secret ? "[OS credential]" : isPrivate(pv, key) && !reveal ? "••••" : value),
-              )
-              .join("\n")}
-          </pre>
-          <label>
-            <input type="checkbox" checked={reveal} onChange={(e) => setReveal(e.target.checked)} /> Reveal and
-            copy custom variables and sensitive plain values
-          </label>
+          <pre className="ar-code">{sensitiveArgs && !reveal ? pv.program + " [arguments hidden]" : pv.command}</pre>
+          <p className="ar-hint">
+            In <code>{pv.cwd}</code>
+          </p>
+          {Object.keys(pv.env).length > 0 && (
+            <pre className="ar-code">
+              {Object.entries(pv.env)
+                .map(
+                  ([key, value]) =>
+                    key + "=" + (value === secret ? "[stored secret]" : isPrivate(pv, key) && !reveal ? "••••" : value),
+                )
+                .join("\n")}
+            </pre>
+          )}
           <div>
-            <button disabled={!!sensitiveArgs && !reveal} onClick={() => void copy()}>
-              {copied ? "Copied" : pv.windows ? "Copy PowerShell script" : "Copy shell script"}
+            <button className="ar-btn" disabled={!!sensitiveArgs && !reveal} onClick={() => void copy()}>
+              <Icon name={copied ? "check" : "copy"} />
+              {copied ? "Copied" : pv.windows ? "Copy as PowerShell script" : "Copy as shell script"}
             </button>
           </div>
+          <label className="ar-check">
+            <input type="checkbox" checked={reveal} onChange={(e) => setReveal(e.target.checked)} />
+            <span>Show and copy custom and sensitive values</span>
+          </label>
         </>
       )}
-    </div>
+    </section>
   );
 }

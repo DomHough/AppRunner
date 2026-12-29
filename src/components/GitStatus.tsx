@@ -1,113 +1,136 @@
 import { useEffect, useState } from "react";
 import { api, type GitBranches, type GitInfo } from "../api";
+import { useGit } from "../useGit";
+import { Icon } from "./ui";
 
 interface Props {
-  info: GitInfo | null;
-  busy: boolean;
   appId: string;
   /** Any of the app's configurations is running: switching branches is blocked; pulling is allowed (hot reload picks changes up). */
   running: boolean;
-  onRefresh: () => void;
   onError: (msg: string) => void;
 }
 
-/** Branch name plus whether it is up to date with its upstream. */
-export default function GitStatus({ info, busy, appId, running, onRefresh, onError }: Props) {
+/** Short state of the branch against its upstream; the tooltip has the details. */
+function summary(info: GitInfo): string {
+  if (info.detached) return "Detached";
+  if (!info.upstream) return "No upstream";
+  if (info.ahead && info.behind) return `${info.ahead} ahead, ${info.behind} behind`;
+  if (info.behind) return `${info.behind} behind`;
+  if (info.ahead) return `${info.ahead} ahead`;
+  return info.fetchFailed ? "Offline" : "Up to date";
+}
+
+/** Branch of an app and whether it is up to date with its upstream. */
+export default function GitStatus({ appId, running, onError }: Props) {
+  const { info, busy, refresh } = useGit(appId);
   const [branches, setBranches] = useState<GitBranches | null>(null);
-  const [working, setWorking] = useState<string | null>(null);
+  const [working, setWorking] = useState<"switch" | "pull" | null>(null);
   const ok = info?.state === "ok";
   const branch = info?.branch;
   useEffect(() => {
     if (!ok) return;
-    api.gitBranches(appId).then(setBranches).catch(() => setBranches(null));
+    api
+      .gitBranches(appId)
+      .then(setBranches)
+      .catch(() => setBranches(null));
   }, [appId, ok, branch]);
 
-  const act = async (label: string, f: () => Promise<unknown>) => {
-    setWorking(label);
+  const act = async (kind: "switch" | "pull", f: () => Promise<unknown>) => {
+    setWorking(kind);
     try {
       await f();
     } catch (e) {
       onError(`Git: ${String(e)}`);
     } finally {
       setWorking(null);
-      onRefresh();
+      void refresh();
     }
   };
-  const switchTo = (b: string) => b && b !== info?.branch && act("Switching…", () => api.gitCheckout(appId, b));
-  const blocked = running ? "Stop the running configurations first" : undefined;
 
-  if (!info) return <span className="git muted">git…</span>;
-  if (info.state === "missing") return <span className="git muted" title="Install Git for Windows to see branch info">git not installed</span>;
-  if (info.state === "notrepo") return <span className="git muted">not a git repository</span>;
+  if (!info || info.state === "notrepo") return null;
+  if (info.state === "missing") return <p className="ar-hint">Install Git to see branches</p>;
 
-  let text: string;
-  let cls = "ok";
-  if (info.detached) {
-    text = "detached HEAD";
-    cls = "warn";
-  } else if (!info.upstream) {
-    text = "no upstream";
-    cls = "muted";
-  } else if (info.ahead && info.behind) {
-    text = `diverged: ${info.ahead} ahead, ${info.behind} behind`;
-    cls = "warn";
-  } else if (info.behind) {
-    text = `${info.behind} behind`;
-    cls = "warn";
-  } else if (info.ahead) {
-    text = `${info.ahead} ahead`;
-    cls = "info";
-  } else {
-    text = "up to date";
-  }
+  const name = info.branch ?? (info.detached ? "detached HEAD" : "(no commits)");
   const tip = [
+    name,
     info.upstream ? `Tracking ${info.upstream}` : "This branch has no upstream",
     info.fetchFailed ? "Could not reach the remote; counts may be out of date" : "",
     info.dirty ? "Uncommitted changes" : "",
-  ].filter(Boolean).join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const canPull = !!info.upstream && info.behind > 0 && !info.ahead;
 
   return (
-    <span className="git" title={tip}>
-      <span className="git-branch">⎇ </span>
-      {branches && !info.detached ? (
-        <select
-          className="git-select"
-          value={info.branch ?? ""}
-          disabled={!!working || running}
-          title={blocked ?? "Switch branch"}
-          onChange={(e) => void switchTo(e.target.value)}
-        >
-          <optgroup label="Local">
-            {branches.local.map((b) => <option key={b} value={b}>{b}</option>)}
-          </optgroup>
-          {branches.remote.length > 0 && (
-            <optgroup label="Remote (creates a local branch)">
-              {branches.remote.map((b) => <option key={b} value={b}>{b}</option>)}
+    <div className="ar-git">
+      <span className={`branch ${branches && !info.detached ? "" : "fixed"}`.trim()} title={tip}>
+        <Icon name="branch" />
+        <span>{working === "switch" ? "Switching…" : name}</span>
+        {info.dirty && <span aria-label="Uncommitted changes">*</span>}
+        {branches && !info.detached && (
+          <select
+            aria-label={`Branch ${name}`}
+            value={info.branch ?? ""}
+            disabled={!!working || running}
+            title={running ? `${tip}\nStop the running configurations to switch branch` : `${tip}\nSwitch branch`}
+            onChange={(e) => {
+              const next = e.target.value;
+              if (next && next !== info.branch) void act("switch", () => api.gitCheckout(appId, next));
+            }}
+          >
+            <optgroup label="Local">
+              {branches.local.map((b) => (
+                <option key={b} value={b}>
+                  {b}
+                </option>
+              ))}
             </optgroup>
-          )}
-        </select>
-      ) : (
-        <span className="git-branch">{info.branch ?? "(no commits)"}</span>
-      )}
-      {info.dirty && <span className="git-branch" title="Uncommitted changes">*</span>}
-      <span className={`git-badge ${cls}`}>{text}</span>
-      {info.upstream && info.behind > 0 && !info.ahead && (
+            {branches.remote.length > 0 && (
+              <optgroup label="Remote (creates a local branch)">
+                {branches.remote.map((b) => (
+                  <option key={b} value={b}>
+                    {b}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+        )}
+      </span>
+      {canPull ? (
         <button
-          className={`git-pull${working === "Pulling…" ? " pulling" : ""}`}
+          className="ar-btn small quiet"
           disabled={!!working || busy}
-          title={running
-            ? "Fast-forward to the latest. Running apps with hot reload will pick the changes up; others need a restart."
-            : "Fast-forward to the latest"}
-          onClick={() => void act("Pulling…", () => api.gitPull(appId))}
+          aria-label={`Pull ${info.behind} ${info.behind === 1 ? "commit" : "commits"}`}
+          title={
+            running
+              ? "Fast-forward to the latest. Running apps with hot reload will pick the changes up; others need a restart."
+              : "Fast-forward to the latest"
+          }
+          onClick={() => void act("pull", () => api.gitPull(appId))}
         >
-          {working === "Pulling…" ? <><span className="git-spin" />Pulling…</> : <>↓ Pull {info.behind}</>}
+          <Icon name="pull" />
+          <span>
+            {working === "pull" ? (
+              "Pulling…"
+            ) : (
+              <>
+                <span className="ar-wide">Pull </span>
+                {info.behind}
+              </>
+            )}
+          </span>
+        </button>
+      ) : (
+        <button
+          className="ar-btn small quiet status"
+          disabled={busy || !!working}
+          title={`${tip}\nCheck for new commits`}
+          onClick={() => void refresh()}
+        >
+          {busy ? "Checking…" : summary(info)}
         </button>
       )}
-      {working === "Switching…" && <span className="git-badge muted">Switching…</span>}
-      {info.fetchFailed && <span className="git-badge muted">offline?</span>}
-      <button className="link-btn" disabled={busy} onClick={onRefresh} title="Fetch and re-check">
-        {busy ? "checking…" : "↻"}
-      </button>
-    </span>
+    </div>
   );
 }

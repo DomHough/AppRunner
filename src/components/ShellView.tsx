@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
 import { scrollbackFor } from "../consoleFeed";
-import { disposeTerminal, limitSelectionToText, termTheme } from "../terminals";
+import { MONO, disposeTerminal, limitSelectionToText, termTheme } from "../terminals";
 import "@xterm/xterm/css/xterm.css";
 
 /**
@@ -15,10 +16,15 @@ import "@xterm/xterm/css/xterm.css";
 export default function ShellView({
   appId,
   configId,
+  tools,
+  hidden,
   onClose,
 }: {
   appId: string;
   configId: string | null;
+  /** Where this view puts its controls while it is shown. */
+  tools: HTMLElement | null;
+  hidden: boolean;
   onClose: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -30,7 +36,7 @@ export default function ShellView({
       theme: { ...termTheme, cursor: "#bcbec4" },
       cursorBlink: true,
       scrollback: scrollbackFor(80),
-      fontFamily: "'Cascadia Mono', Consolas, 'Courier New', monospace",
+      fontFamily: MONO,
       fontSize: 13,
     });
     const fit = new FitAddon();
@@ -104,14 +110,20 @@ export default function ShellView({
   }, [appId, configId]);
 
   return (
-    <div className="console">
-      <div className="console-bar">
-        <small>One-off terminal (not saved, closes with the launcher)</small>
-        <span className="grow" />
-        {exited && <small>Shell exited</small>}
-        {error && <small className="error">{error}</small>}
-        <button onClick={onClose}>Close terminal</button>
-      </div>
+    <div className="console" hidden={hidden}>
+      {tools &&
+        !hidden &&
+        createPortal(
+          <>
+            <span className={`ar-hint ${error ? "danger-text" : ""}`.trim()} role="status">
+              {error || (exited ? "The shell has exited" : "Closes with the window")}
+            </span>
+            <button className="ar-btn quiet" onClick={onClose}>
+              Close terminal
+            </button>
+          </>,
+          tools,
+        )}
       <div className="console-host wrap" ref={host} />
     </div>
   );

@@ -13,6 +13,7 @@ export function useRunner() {
   const [states, setStates] = useState<Record<string, StateEvent>>({});
   const [error, setError] = useState<string | null>(null);
   const [configError, setConfigError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const timer = useRef<number>();
   const [saves] = useState(() =>
     saveQueue(async (app) => {
@@ -52,6 +53,7 @@ export function useRunner() {
   const refresh = useCallback(async () => {
     const snap = await api.getState();
     setConfigError(snap.configError ?? null);
+    setLoaded(true);
     setApps(snap.config.apps.map(saves.current));
     setGroups(snap.config.groups);
     setProfiles(snap.profiles);
@@ -140,6 +142,7 @@ export function useRunner() {
   }, [refresh, saves]);
   return {
     configError,
+    loaded,
     compose,
     apps,
     groups,
