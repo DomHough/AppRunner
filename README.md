@@ -1,12 +1,27 @@
 # AppRunner
 
-Start your API, frontend and background workers together on **macOS and Windows**. Give each service its own working directory, environment and console, then restart just the one you're changing.
+**Run your local stack across multiple projects from one lightweight desktop app.** AppRunner hosts and manages development services on **macOS and Windows**, independently of your editor.
+
+Keep your API, frontend and worker in separate repositories. Add them to one launch group, set the startup order and press **▶**. You can wait for the API to be ready before starting the frontend, search each service's logs and restart just the worker. Enable **Keep apps running** to close AppRunner and reconnect later.
 
 [Download AppRunner](https://github.com/DomHough/AppRunner/releases) · [Run your first project](#run-your-first-project) · [Launch groups](#start-services-in-order) · [Port conflicts](#find-a-port-conflict) · [Build from source](docs/development.md)
 
 ![AppRunner showing the Atlas API console, running web and worker configurations, Git branch and Docker Compose status](docs/images/console.png)
 
 *Screenshots show the AppRunner interface with sample projects, logs and process data.*
+
+## Why AppRunner?
+
+When a feature spans three repositories, you might only need to edit one of them. AppRunner lets you open that one in your editor and run all three from the same window.
+
+| Workflow | How you run several services |
+| --- | --- |
+| Command line | Start each service in its own terminal, or write and maintain a script to coordinate them. |
+| [VS Code](https://code.visualstudio.com/docs/debugtest/tasks#_compound-tasks) | Define compound tasks in `tasks.json` and configure background problem matchers to signal when long-running tasks are ready. |
+| [IntelliJ IDEA](https://www.jetbrains.com/help/idea/run-debug-multiple.html) | Use the IDE's run configurations and multi-launch tools to coordinate services while the IDE is open. |
+| **AppRunner** | Pick services from any registered project, order them visually and manage them independently of your editor. Each service has its own console, environment and restart controls. |
+
+Open **Ports** to see which process is blocking a service, or start Docker Compose dependencies from the project's console view.
 
 ## Install
 
