@@ -9,7 +9,7 @@ so Spring Boot and Vite colour themselves; output is rendered by xterm.js.
 - `src` – React UI
 
 ## Build and test
-Development requires Rust, Node 22.13+, WebView2 on Windows (preinstalled on Windows 11), and Xcode command-line tools on macOS.
+Development requires Rust, Node 22.18+, WebView2 on Windows (preinstalled on Windows 11), and Xcode command-line tools on macOS.
 
 ```
 npm ci
