@@ -9,8 +9,8 @@ use tauri::AppHandle;
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 pub const BUILD_SHA: &str = env!("APP_RUNNER_BUILD_SHA");
-const RELEASES: &str = "https://api.github.com/repos/DomHough/app-runner/releases";
-const DOWNLOADS: &str = "https://github.com/DomHough/app-runner/releases/download";
+const RELEASES: &str = "https://api.github.com/repos/DomHough/AppRunner/releases";
+const DOWNLOADS: &str = "https://github.com/DomHough/AppRunner/releases/download";
 
 #[derive(Deserialize)]
 struct Release {

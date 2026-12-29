@@ -1,63 +1,72 @@
-# App Runner
+# AppRunner
 
-A lightweight Windows and macOS desktop launcher for Spring Boot (Maven) and TanStack Start apps.
-Register a project folder as one app, give it one or more launch configurations (e.g. a Spring
-Boot backend and a TanStack Start frontend, each with its own working sub-folder for monorepos,
-settings and console), run them singly, all at once ("Run all"), or in cross-app groups, and
-watch coloured, read-only console output. Stops every launched app when closed.
+Start your API, frontend and background workers together on **macOS and Windows**. Give each service its own working directory, environment and console, then restart just the one you're changing.
 
-**Custom command** configurations run anything else from a project folder: a command line, a Python
-module (`python -m quantengine.worker`) or script, or an npm/pnpm/yarn/bun script. They have a
-working sub-folder, environment variables, an optional ready-regex, and a Python helper that finds
-`.venv`/`venv` in the folder or its parents and activates it. On Windows each app runs in a job
-object, so Stop (and closing the launcher) ends the whole process tree.
+[Download AppRunner](https://github.com/DomHough/AppRunner/releases) · [Run your first project](#run-your-first-project) · [Launch groups](#start-services-in-order) · [Port conflicts](#find-a-port-conflict) · [Build from source](docs/development.md)
 
-## Keeping apps running across restarts and updates
-Off by default (apps stop when the launcher closes). Tick **Keep apps running** in the top bar and, after
-the next launch, apps run in a small headless background host (`app-runner --host`, a copy of the launcher kept
-in the app configuration directory, so installing an update can replace the launcher). Closing the
-launcher leaves them running; the next launch reattaches with their state and recent console output. The
-update dialog then offers **Continue** (keep apps running) or **Terminate** (stop everything). The host
-listens on a random loopback port with a token (`host.json`), exits by itself once idle, and is only
-reused by launchers with the same protocol version; if a host of another version is found, the top bar
-offers to terminate it (which stops its apps). One-off terminals are not kept. If the host crashes its
-apps end with it and show as crashed.
+![AppRunner showing the Atlas API console, running web and worker configurations, Git branch and Docker Compose status](docs/images/console.png)
 
-## Stack
-Tauri 2 (Rust) + React/TypeScript. Each app runs in a pseudo-terminal (ConPTY on Windows)
-so Spring Boot and Vite colour themselves; output is rendered by xterm.js.
+*Screenshots show the AppRunner interface with sample projects, logs and process data.*
 
-- `crates/runner-core` – data model, profiles, launch builder, config store, process manager (unit-tested, UI-free)
-- `src-tauri` – thin Tauri shell exposing commands/events
-- `src` – React UI
+## Install
 
-## Develop
-Prerequisites: Rust, Node 20+, WebView2 on Windows (preinstalled on Windows 11), and Xcode command-line tools on macOS.
+Choose a build from [Releases](https://github.com/DomHough/AppRunner/releases). Builds marked **Pre-release** are development versions.
 
-```
-npm install
-npm run tauri dev      # run the app
-cargo test -p runner-core
-npm run tauri build    # optimized build and installer(s) in target/release/bundle
-```
+| Platform | Download | Install |
+| --- | --- | --- |
+| macOS · Apple silicon or Intel | `AppRunner-macos-universal.dmg` | Open the disk image and drag the app into Applications. |
+| Windows · x64 | `AppRunner-windows-x64-setup.exe` | Run the installer. The app uses WebView2. |
 
-Config is stored in `%APPDATA%\dev.apprunner.app\apps.json` on Windows or `~/Library/Application Support/dev.apprunner.app/apps.json` on macOS.
+You may see **App Runner** in the installer or the operating system. Install the tools your project normally uses, such as a JDK, Node.js or Python. Docker is optional unless your services depend on it.
 
-## Adding a profile
-Profiles are data (`crates/runner-core/src/profiles.rs`): detection rules, launcher,
-ready/URL regexes, default env and selector fields (port, select, multiselect, text, toggle),
-each delivered to the app as an env var or a command-line argument.
+## Run your first project
 
+1. Select **+ Add app** and choose a project folder. For a monorepo, choose the root folder.
+2. Check the configuration tabs. AppRunner looks for Spring Boot (Maven) and TanStack Start projects. If it finds neither, it creates a custom configuration for you to fill in.
+3. Open **Settings** to review the working folder, command and environment. Use **+** beside the tabs to add another configuration.
+4. Select **Run** for one service or **Run all** for the whole app. Follow startup in **Console** and select **Open in browser** when AppRunner detects a URL.
 
-## Releases
+For example, a single project called `Atlas` could have these three configurations:
 
-Download the Windows x64 NSIS installer or universal macOS DMG from [GitHub Releases](https://github.com/DomHough/app-runner/releases).
-The launcher defaults to **Production** releases. Select **Development** in the top bar if you want prereleases as well as production builds. Switching to Production from a development build offers the latest stable version, even when its version number is lower. Installation requires approval and a restart, with the same option to keep your background apps running.
+| Configuration | Folder | How to run it |
+| --- | --- | --- |
+| API | `backend` | Spring Boot with the `local` profile |
+| Web | `web` | TanStack Start using the project's dev script |
+| Worker | `jobs` | Custom command → Python module → `worker` |
 
-The Release GitHub Actions workflow runs on pushes to the integration branch and builds and tests the exact pushed commit on Windows and macOS. It publishes a new version using the workflow run number:
+For a Python module, enter the module name alone. AppRunner looks for `.venv` or `venv` in the working folder and its parents. Custom commands also support Python scripts, executable commands and package scripts for npm, pnpm, Yarn and Bun.
 
-- A feature or other branch merged into `main` (currently `master`) publishes `v0.1.<run>-dev` as a GitHub prerelease.
-- The repository's `release` or `release/*` branch merged into `main`/`master` publishes `v0.1.<run>` as a production release.
-- Direct pushes default to development. Use a pull request for promotion to production so GitHub records the source branch, including squash merges. You can also run the **Release** workflow manually on the default branch and select the channel.
+## Start services in order
 
-Each release contains the installer, signed updater packages and a `latest.json` manifest for both platforms. A failed build never publishes a release. In-app updates use the manifest and verify each package and its version against the pinned Tauri public key. The workflow requires the repository secret `TAURI_SIGNING_PRIVATE_KEY` and, if the key has a password, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Keep a secure backup of the private key for future releases. Apple Developer ID signing and notarization can be configured separately for distribution outside this machine.
+Select **+ Group** to combine configurations from different projects. Tick the ones you need, use the arrows to set their order and select **Save**. Start the group with the play button in the sidebar.
+
+In this example, **Local stack** starts the Atlas API, web app and worker, then the documentation preview from a separate repository.
+
+![Edit group dialog with four configurations in launch order and the wait option enabled](docs/images/group.png)
+
+With **Wait for each configuration to be ready** enabled, AppRunner watches for the configured startup message before moving on. A configuration without a readiness pattern counts as running immediately. The sequence also advances if a process fails or the three-minute wait expires.
+
+## Find a port conflict
+
+Open **Ports** to compare configured ports with the ones each running process actually uses. AppRunner flags duplicate declarations, ports held by other processes and services listening on unexpected ports.
+
+Here, the Beacon gateway needs port `9090`, but a Java process already holds it. Check the process ID before stopping anything, or change the gateway's port in **Settings** and select **Refresh** in **Ports**.
+
+![Ports table showing a conflict on 9090 with the Java process holding the port and its process ID](docs/images/ports.png)
+
+## Work with a running project
+
+| Task | Control |
+| --- | --- |
+| Share a failure without copying the whole log | **Console** → **Copy errors** or **Copy warnings**. Search and line wrapping are available per console. |
+| Run a one-off command | **Terminal** for an interactive shell in the project folder. |
+| Manage local dependencies | **Start services** or **Stop services** when a Compose file is detected. |
+| Keep services alive when you close AppRunner | Enable **Keep apps running**, then relaunch AppRunner before starting your services. |
+
+By default, closing AppRunner stops the apps it launched. With the background host enabled, reopening AppRunner restores their status and recent console output. One-off terminals close with the window.
+
+## Updates and development
+
+**Production** is the default update channel. Choose **Development** to include prereleases. When updating with the background host active, choose **Continue** to keep services running or **Terminate** to stop them.
+
+AppRunner uses Tauri 2, Rust, React, TypeScript and xterm.js. See the [developer guide](docs/development.md) for build commands, tests, configuration paths, launch profiles and release signing.

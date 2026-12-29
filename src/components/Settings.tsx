@@ -207,7 +207,7 @@ function FieldEditor({ field: f, config, apps, states, running, value, options, 
 
 const KINDS: { id: string; label: string; hint: string; placeholder: string }[] = [
   { id: "command", label: "Generic command", hint: "Program and arguments; quotes group words. Shell operators (&&, |) are not interpreted.", placeholder: "uvicorn app.main:app --reload" },
-  { id: "python-module", label: "Python module (python -m)", hint: "Runs python -u -m <module> in the working folder.", placeholder: "quantengine.worker" },
+  { id: "python-module", label: "Python module (python -m)", hint: "Runs python -u -m <module> in the working folder.", placeholder: "example.worker" },
   { id: "python-script", label: "Python script", hint: "Runs python -u <script> in the working folder.", placeholder: "scripts/worker.py" },
   { id: "package-script", label: "Package script (npm / pnpm / yarn / bun)", hint: "Runs <package manager> run <script>; the manager is detected from the lockfile.", placeholder: "worker" },
 ];

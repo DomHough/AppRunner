@@ -733,7 +733,7 @@ fn main() {
             open_shell, write_shell, resize_shell, close_shell
         ])
         .run(tauri::generate_context!())
-        .expect("error while running App Runner");
+        .expect("error while running AppRunner");
 }
 
 #[cfg(test)]

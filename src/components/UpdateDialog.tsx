@@ -42,10 +42,10 @@ export default function UpdateDialog({ version, current, onClose }: { version: s
   return createPortal(
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
       <div className="modal" style={{ width: 620 }} onClick={(e) => e.stopPropagation()}>
-        <h2>Update App Runner to {p.version ?? version}</h2>
+        <h2>Update AppRunner to {p.version ?? version}</h2>
         <p>Installed version {current}. Download the published release, verify its signature and restart when ready.</p>
         {phase === "idle" && (host?.active ? (
-          <p>You can keep apps running in the background host while App Runner restarts.</p>
+          <p>You can keep apps running in the background host while AppRunner restarts.</p>
         ) : (
           <p><strong>Restarting stops all running apps.</strong> Enable “Keep apps running” before your next launch to leave them running across updates.</p>
         ))}

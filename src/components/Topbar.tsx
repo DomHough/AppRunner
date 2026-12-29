@@ -38,7 +38,7 @@ export default function Topbar({ view, onView, conflicts, status, starting, onSt
   const pending = host && host.enabled !== host.active && !host.stale && !host.notice;
   return (
     <div className="topbar">
-      <span className="brand">App Runner</span>
+      <span className="brand">AppRunner</span>
       <button
         className={view === "ports" ? "tab-active" : ""}
         onClick={() => onView(view === "ports" ? "apps" : "ports")}

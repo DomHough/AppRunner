@@ -1,4 +1,4 @@
-//! Platform-independent core of App Runner: data model, profiles,
+//! Platform-independent core of AppRunner: data model, profiles,
 //! launch command building, config storage and process management.
 //! Kept free of any UI dependency so it can be unit-tested on its own.
 
