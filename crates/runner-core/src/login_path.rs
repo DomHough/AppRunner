@@ -2,9 +2,11 @@
 //! system default, which lacks Homebrew, nvm and similar tools.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(unix)]
 use std::sync::OnceLock;
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
+#[cfg(unix)]
 static RESOLVED: OnceLock<String> = OnceLock::new();
 
 /// Starts reading the login shell's `PATH` in the background, since shell startup files can
