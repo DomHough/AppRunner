@@ -292,7 +292,7 @@ fn custom_command(
     if let Some(root) = &venv {
         let (bin, exe) = venv_paths(root, windows);
         let sep = if windows { ';' } else { ':' };
-        let path = std::env::var("PATH").unwrap_or_default();
+        let path = crate::login_path::path();
         env.insert("VIRTUAL_ENV".into(), root.to_string_lossy().to_string());
         env.insert(
             "PATH".into(),

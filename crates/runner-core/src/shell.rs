@@ -66,6 +66,7 @@ impl ShellManager {
             pixel_height: 0,
         })?;
         let mut cmd = shell_command();
+        cmd.env("PATH", crate::login_path::path());
         cmd.cwd(cwd);
         let mut reader = pair.master.try_clone_reader()?;
         let writer = pair.master.take_writer()?;

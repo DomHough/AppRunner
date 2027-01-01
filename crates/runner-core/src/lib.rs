@@ -8,6 +8,7 @@ pub mod git;
 pub mod host;
 pub mod job;
 pub mod launch;
+pub mod login_path;
 pub mod model;
 pub mod portmap;
 pub mod ports;
