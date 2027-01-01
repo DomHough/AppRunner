@@ -97,6 +97,12 @@ impl Ctx {
                     .map_err(|e| format!("Cannot read saved secret {key}. {e}"))?;
             }
         }
+        // Sent with the spec so a background host started with a shorter PATH uses it too.
+        if cfg!(unix) {
+            spec.env
+                .entry("PATH".into())
+                .or_insert_with(runner_core::login_path::path);
+        }
         Ok(spec)
     }
 }
@@ -1051,6 +1057,7 @@ fn main() {
     if args.iter().any(|a| a == "--host") {
         return host_main(&args);
     }
+    runner_core::login_path::prefetch();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())

@@ -48,6 +48,10 @@ The launcher prefers the project's wrapper. Generic commands run as a program an
 On Windows, only batch files and supported shims go through `cmd`. Use an executable or environment
 variable for special characters that a batch command cannot safely accept.
 
+On macOS and Linux, an app opened from the desktop does not inherit the terminal's `PATH`. The
+launcher reads it once from an interactive login shell, so tools set up in `.zshrc` (nvm, Homebrew)
+are found. Reopen the launcher after changing it. A `PATH` set in a configuration takes precedence.
+
 ## Keeping apps running across restarts and updates
 
 Enable **Keep apps running** and restart the launcher to start using the background host.

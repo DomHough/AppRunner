@@ -44,6 +44,7 @@ pub enum DockerStatus {
 fn docker_cmd() -> Command {
     #[allow(unused_mut)]
     let mut c = Command::new("docker");
+    c.env("PATH", crate::login_path::path());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

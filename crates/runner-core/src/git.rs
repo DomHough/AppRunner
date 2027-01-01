@@ -66,6 +66,7 @@ enum Out {
 
 fn git(dir: &Path, args: &[&str], limit: Duration) -> Out {
     let mut c = Command::new("git");
+    c.env("PATH", crate::login_path::path());
     c.arg("-C").arg(dir).args(args);
     c.env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "never")
